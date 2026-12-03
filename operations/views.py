@@ -1431,22 +1431,96 @@ def _parameter_queryset(request):
     return items, date_from, date_to
 
 
+def _resolve_parameter_feed(items):
+    """Ambil kode/jumlah pakan per parameter dari Anco, DailyPondRecord, atau DailyParameter.
+
+    Kunci utama adalah kolam + tanggal. Siklus yang sama diprioritaskan;
+    jika data lama tidak memiliki cycle_id yang sama, gunakan data terbaru
+    pada kolam/tanggal tersebut. Satu sumber saja dipakai agar tidak double count.
+    """
+    items = list(items)
+    if not items:
+        return {}
+
+    pond_ids = {item.pond_id for item in items}
+    dates = {item.date for item in items}
+    cycle_ids = {item.cycle_id for item in items}
+
+    def make_map(queryset):
+        result = {}
+        for record in queryset.order_by('id'):
+            result.setdefault((record.pond_id, record.date), []).append(record)
+        return result
+
+    anco_map = make_map(
+        AncoCheck.objects.filter(pond_id__in=pond_ids, date__in=dates)
+        .only('id', 'pond_id', 'date', 'cycle_id', 'daily_feed_kg', 'feed_code')
+    )
+    daily_map = make_map(
+        DailyPondRecord.objects.filter(pond_id__in=pond_ids, date__in=dates)
+        .only('id', 'pond_id', 'date', 'cycle_id', 'daily_feed_kg', 'feed_code')
+    )
+
+    resolved = {}
+    for item in items:
+        key = (item.pond_id, item.date)
+        anco_records = anco_map.get(key, [])
+        daily_records = daily_map.get(key, [])
+
+        def choose(records):
+            if not records:
+                return None
+            # Siklus cocok didahulukan; jika tidak ada, fallback ke record terbaru.
+            matching = [r for r in records if r.cycle_id == item.cycle_id]
+            return matching[-1] if matching else records[-1]
+
+        source = choose(anco_records) or choose(daily_records)
+        if source is not None:
+            feed_kg = source.daily_feed_kg
+            feed_code = source.feed_code or item.feed_code
+        else:
+            feed_kg = item.feed_kg
+            feed_code = item.feed_code
+
+        resolved[item.pk] = {
+            'feed_kg': feed_kg if feed_kg is not None else Decimal('0'),
+            'feed_code': feed_code or '',
+        }
+    return resolved
+
+
+def _attach_parameter_feed_data(items):
+    """Tambahkan nilai pakan ter-resolve sebagai atribut tampilan pada objek parameter."""
+    resolved = _resolve_parameter_feed(items)
+    for item in items:
+        data = resolved.get(item.pk, {})
+        item.feed_kg = data.get('feed_kg', item.feed_kg)
+        item.feed_code = data.get('feed_code', item.feed_code)
+
+
 def _parameter_rows(items):
+    """Susun data laporan dengan sumber pakan yang sama seperti tabel Parameter Harian."""
+    items = list(items)
+    resolved = _resolve_parameter_feed(items)
     rows = []
     for i in items:
+        feed_data = resolved.get(i.pk, {})
+        report_feed = feed_data.get('feed_kg', i.feed_kg)
+        report_feed_code = feed_data.get('feed_code', i.feed_code)
         rows.append([
             i.date.strftime('%d/%m/%Y'), i.pond.name, i.doc,
-            i.feed_code, i.water_in_cm, i.weather,
-            i.water_level_morning_cm or i.water_level_cm, i.water_level_evening_cm or i.water_level_cm,
+            report_feed_code, i.water_in_cm, i.weather,
+            i.water_level_morning_cm if i.water_level_morning_cm is not None else i.water_level_cm,
+            i.water_level_evening_cm if i.water_level_evening_cm is not None else i.water_level_cm,
             i.temperature, i.ph_morning, i.ph_evening, i.do_morning, i.do_night,
             i.salinity, i.alkalinity,
-            i.transparency_morning or i.transparency, i.transparency_evening or i.transparency,
-            i.feed_kg, i.mortality,
+            i.transparency_morning if i.transparency_morning is not None else i.transparency,
+            i.transparency_evening if i.transparency_evening is not None else i.transparency,
+            report_feed, i.mortality,
             i.water_color_morning or i.water_color, i.water_color_evening or i.water_color,
             i.technician.username if i.technician else '-', i.ai_recommendation,
         ])
     return rows
-
 
 
 
@@ -1489,6 +1563,11 @@ def parameter_dashboard(request):
 def parameters(request):
     items, date_from, date_to = _parameter_queryset(request)
     page_obj = paginate_queryset(request, items, per_page=10)
+    # Isi atribut tampilan pakan dari sumber operasional yang benar.
+    # Data pakan sering dicatat di Cek Anco/Data Harian, bukan di DailyParameter.
+    page_items = list(page_obj.object_list)
+    _attach_parameter_feed_data(page_items)
+    page_obj.object_list = page_items
     return render(request, 'operations/parameters.html', {'items': page_obj, 'page_obj': page_obj, 'date_from': date_from, 'date_to': date_to, 'ponds': Pond.objects.all(), 'cycle_is_locked': bool(get_selected_cycle(request) and not get_selected_cycle(request).is_open)})
 
 
@@ -1528,6 +1607,7 @@ def add_parameter(request):
                 'ponds': ponds, 'weather_choices': DailyParameter.WEATHER_CHOICES, 'obj': payload, 'errors': errors, 'mode': 'add'
             })
         obj = DailyParameter.objects.create(
+            id=_next_dailyparameter_id(),
             cycle=get_selected_cycle(request, required=True),
             pond_id=payload['pond_id'], technician=request.user, date=payload['date'],
             doc=payload['doc'], feed_code=payload['feed_code'], water_in_cm=payload['water_in_cm'], weather=payload['weather'],
@@ -1677,6 +1757,7 @@ def add_anco_check(request):
         created = obj is None
         if created:
             obj = AncoCheck(
+                id=_next_model_id(AncoCheck),
                 cycle=cycle, pond_id=payload['pond_id'], date=payload['date']
             )
         else:
@@ -1880,6 +1961,7 @@ def add_sampling_record(request):
                 'errors': errors,
             })
         SamplingRecord.objects.create(
+            id=_next_model_id(SamplingRecord),
             cycle=get_selected_cycle(request, required=True),
             pond_id=payload['pond_id'],
             date=payload['date'],
@@ -2481,6 +2563,21 @@ def _dec_or_none(value):
     except Exception: return None
 
 
+def _next_model_id(model):
+    """Generate explicit integer PKs for legacy SQLite tables imported from PostgreSQL.
+
+    In the converted database, id columns may be INTEGER(64) PRIMARY KEY rather
+    than SQLite's exact INTEGER PRIMARY KEY. Such columns do not auto-increment.
+    Keep the allocation inside the caller's transaction when writing records.
+    """
+    last_id = model.objects.order_by('-id').values_list('id', flat=True).first()
+    return (last_id or 0) + 1
+
+
+def _next_dailyparameter_id():
+    return _next_model_id(DailyParameter)
+
+
 def _save_import_rows(request, module, rows, duplicate_mode):
     cycle=get_selected_cycle(request,required=True)
     created=updated=skipped=0
@@ -2500,7 +2597,7 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     for k,v in defaults.items(): setattr(obj,k,v)
                     obj.save(); updated+=1
                 else:
-                    AncoCheck.objects.create(**lookup,**defaults); created+=1
+                    AncoCheck.objects.create(id=_next_model_id(AncoCheck), **lookup, **defaults); created+=1
             elif module=='sampling':
                 # Normalisasi tipe data sebelum disimpan. Nilai dari session
                 # berasal dari JSON sehingga angka Decimal tersimpan sebagai string.
@@ -2578,6 +2675,7 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     updated += 1
                 else:
                     obj = SamplingRecord(
+                        id=_next_model_id(SamplingRecord),
                         cycle=cycle,
                         pond_id=d['pond_id'],
                         date=d['date'],
@@ -2595,7 +2693,7 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     for k,v in defaults.items(): setattr(obj,k,v)
                     obj.save(); updated+=1
                 else:
-                    SiphonRecord.objects.create(pond_id=d['pond_id'],date=d['date'],**defaults); created+=1
+                    SiphonRecord.objects.create(id=_next_model_id(SiphonRecord), pond_id=d['pond_id'], date=d['date'], **defaults); created+=1
             elif module=='parameter':
                 defaults={'technician':request.user,'doc':d['doc'],'water_level_morning_cm':_dec_or_none(d.get('water_level_morning_cm')),
                     'water_level_evening_cm':_dec_or_none(d.get('water_level_evening_cm')),'ph_morning':_dec_or_none(d.get('ph_morning')),
@@ -2613,7 +2711,7 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     for k,v in defaults.items(): setattr(obj,k,v)
                     obj.save(); updated+=1
                 else:
-                    DailyParameter.objects.create(**lookup,**defaults); created+=1
+                    DailyParameter.objects.create(id=_next_dailyparameter_id(), **lookup, **defaults); created+=1
     return created,updated,skipped
 
 
