@@ -65,7 +65,7 @@
     <div class="topbar">
       <button class="hamburger" id="sidebarToggle" type="button" aria-label="Buka menu"><i class="fa-solid fa-bars"></i></button>
       <div class="topbar-spacer"></div>
-      {% if IS_OWNER and cultivation_cycles %}
+      {% if cultivation_cycles %}
       <form method="post" action="{% url 'cultivation:select' %}" class="d-flex align-items-center gap-2 me-2">
         {% csrf_token %}
         <label class="small text-muted d-none d-lg-inline">Siklus</label>

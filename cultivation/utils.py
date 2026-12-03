@@ -32,7 +32,10 @@ def filter_selected_cycle(request, queryset, include_legacy=False):
     ``include_legacy=True`` hanya dipakai sementara saat audit/migrasi data lama.
     """
     cycle = get_selected_cycle(request)
-    if cycle is not None and hasattr(queryset.model, 'cycle_id'):
+    if hasattr(queryset.model, 'cycle_id'):
+        # Isolasi siklus: queryset model bersiklus tidak boleh mencampur data.
+        if cycle is None:
+            return queryset.none()
         if include_legacy:
             return queryset.filter(Q(cycle=cycle) | Q(cycle__isnull=True))
         return queryset.filter(cycle=cycle)

@@ -1430,6 +1430,7 @@ def production_dashboard(request):
 def _parameter_queryset(request):
     date_from, date_to = get_date_range(request)
     items = DailyParameter.objects.select_related('pond', 'technician').order_by('-date')
+    items = filter_selected_cycle(request, items)
     items = filter_by_date_range(items, 'date', date_from, date_to)
     pond = request.GET.get('pond') or ''
     if pond:
@@ -1461,14 +1462,19 @@ def _parameter_rows(items):
 def parameter_dashboard(request):
     items, date_from, date_to = _parameter_queryset(request)
     today = timezone.localdate()
-    latest_qs = DailyParameter.objects.select_related('pond').order_by('pond_id', '-date', '-id')
+    latest_qs = filter_selected_cycle(
+        request,
+        DailyParameter.objects.select_related('pond').order_by('pond_id', '-date', '-id'),
+    )
     latest_map = {}
     for obj in latest_qs:
         if obj.pond_id not in latest_map:
             latest_map[obj.pond_id] = obj
     latest_items = list(latest_map.values())
     ponds = Pond.objects.all().order_by('name')
-    input_today = DailyParameter.objects.filter(date=today).values('pond_id').distinct().count()
+    input_today = filter_selected_cycle(
+        request, DailyParameter.objects.filter(date=today)
+    ).values('pond_id').distinct().count()
     total_ponds = ponds.count()
     not_input_count = max(total_ponds - input_today, 0)
     avg = items.aggregate(

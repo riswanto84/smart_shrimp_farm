@@ -166,7 +166,7 @@ def close_and_create_next_cycle(request, pk):
     return redirect("core:dashboard")
 
 
-@owner_required
+@login_required
 @require_POST
 def select_cycle(request):
     cycle = get_object_or_404(CultivationCycle, pk=request.POST.get("cycle"))
