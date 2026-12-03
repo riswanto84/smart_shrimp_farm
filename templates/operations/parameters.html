@@ -10,7 +10,7 @@
   <table class="table app-table align-middle">
     <thead>
       <tr>
-        <th>Tanggal</th><th>Kolam</th><th>DOC</th><th>Kode Pakan</th><th>Pakan (kg)</th><th>Tinggi Air</th><th>pH</th><th>Salinitas</th><th>Warna Air</th><th>Kecerahan</th><th>DO</th><th>AI</th><th class="text-end">Aksi</th>
+        <th>Tanggal</th><th>Kolam</th><th>DOC</th><th>Tinggi Air</th><th>pH</th><th>Salinitas</th><th>Warna Air</th><th>Kecerahan</th><th>DO</th><th>AI</th><th class="text-end">Aksi</th>
       </tr>
     </thead>
     <tbody>
@@ -19,8 +19,6 @@
         <td>{{i.date}}</td>
         <td><b>{{i.pond.name}}</b></td>
         <td>{{i.doc|ribuan}}</td>
-        <td>{% if i.feed_code %}<span class="badge bg-secondary-subtle text-secondary">{{ i.feed_code }}</span>{% else %}-{% endif %}</td>
-        <td><b>{{ i.feed_kg|angka:2 }}</b> kg</td>
         <td><span class="badge bg-primary-subtle text-primary">P {% if i.water_level_morning_cm %}{{ i.water_level_morning_cm|angka:2 }}{% else %}{{ i.water_level_cm|angka:2 }}{% endif %} cm</span><br><span class="badge bg-info-subtle text-info">S {% if i.water_level_evening_cm %}{{ i.water_level_evening_cm|angka:2 }}{% else %}{{ i.water_level_cm|angka:2 }}{% endif %} cm</span></td>
         <td><small>Pagi</small> {{i.ph_morning|angka:2}}<br><small>Sore</small> {{i.ph_evening|angka:2}}</td>
         <td>{{i.salinity|angka:2}} ppt</td>
@@ -45,7 +43,7 @@
           </div>
         </td>
       </tr>
-      {% empty %}<tr><td colspan="13" class="text-center text-muted">Tidak ada data pada filter ini.</td></tr>{% endfor %}
+      {% empty %}<tr><td colspan="11" class="text-center text-muted">Tidak ada data pada filter ini.</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>
