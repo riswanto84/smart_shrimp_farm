@@ -2,13 +2,41 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.db import models
+from django.db import models, connection, transaction
 from django.contrib.auth.models import User
 from ponds.models import Pond
 from cultivation.models import CultivationCycle
 
 
-class ChatSession(models.Model):
+class SQLiteLegacyAutoPKModel(models.Model):
+    """Compatibility for SQLite databases imported from PostgreSQL dumps.
+
+    Some converted SQLite schemas use INTEGER(64) PRIMARY KEY instead of
+    SQLite's exact INTEGER PRIMARY KEY rowid alias. In that case SQLite does
+    not generate IDs automatically, so assign one for new chat records.
+    PostgreSQL and normal Django-created SQLite schemas remain unchanged.
+    """
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        using = kwargs.get("using") or self._state.db or "default"
+        db = __import__("django.db", fromlist=["connections"]).connections[using]
+        if self.pk is None and db.vendor == "sqlite":
+            # Serialize the read/insert section for this legacy local DB.
+            with transaction.atomic(using=using):
+                if self.pk is None:
+                    table = self._meta.db_table
+                    with db.cursor() as cursor:
+                        cursor.execute(
+                            f'SELECT COALESCE(MAX("id"), 0) + 1 FROM "{table}"'
+                        )
+                        self.pk = cursor.fetchone()[0]
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
+
+
+class ChatSession(SQLiteLegacyAutoPKModel):
     RETENTION_IMPORTANT = 'important'
     RETENTION_NORMAL = 'normal'
     RETENTION_ERROR = 'error'
@@ -40,7 +68,7 @@ class ChatSession(models.Model):
         return self.title or f'Chat AI Tambak #{self.id}'
 
 
-class ChatMessage(models.Model):
+class ChatMessage(SQLiteLegacyAutoPKModel):
     ROLE_CHOICES = [('user', 'User'), ('assistant', 'Assistant'), ('system', 'System')]
     session = models.ForeignKey(ChatSession, on_delete=models.CASCADE, related_name='messages')
     role = models.CharField(max_length=20, choices=ROLE_CHOICES)
@@ -53,7 +81,7 @@ class ChatMessage(models.Model):
         return f'{self.role}: {self.message[:50]}'
 
 
-class ChatAttachment(models.Model):
+class ChatAttachment(SQLiteLegacyAutoPKModel):
     message = models.ForeignKey(ChatMessage, on_delete=models.CASCADE, related_name='attachments')
     file = models.FileField(upload_to='chat_ai/%Y/%m/%d/')
     original_name = models.CharField(max_length=255)

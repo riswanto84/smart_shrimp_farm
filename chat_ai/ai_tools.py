@@ -43,7 +43,10 @@ def _date(v):
 
 
 def _cycle(cycle_id):
-    if cycle_id:
+    # ID yang diberikan secara eksplisit tidak boleh diam-diam diganti dengan
+    # siklus lain. Ini menjaga konsistensi konteks percakapan dan mencegah
+    # data siklus berbeda tercampur.
+    if cycle_id not in (None, ''):
         return CultivationCycle.objects.filter(pk=cycle_id).first()
     return (CultivationCycle.objects.filter(status__in=['preparation', 'active', 'harvest'])
             .order_by('-start_date', '-id').first() or CultivationCycle.objects.order_by('-start_date', '-id').first())
@@ -54,8 +57,15 @@ def _pond(pond_id):
 
 
 def _scope(model, cycle_id, pond_id=None):
+    """Queryset read-only yang wajib terisolasi pada satu siklus.
+
+    Jika model mempunyai FK cycle tetapi siklus belum dipilih, hasilnya kosong;
+    jangan pernah mengembalikan seluruh histori lintas siklus secara implisit.
+    """
     qs = model.objects.all()
-    if hasattr(model, 'cycle_id') and cycle_id:
+    if hasattr(model, 'cycle_id'):
+        if cycle_id in (None, ''):
+            return qs.none()
         qs = qs.filter(cycle_id=cycle_id)
     if pond_id and hasattr(model, 'pond_id'):
         qs = qs.filter(pond_id=pond_id)
@@ -83,6 +93,8 @@ def get_active_cycle(cycle_id=None):
 
 def get_pond_overview(cycle_id=None, pond_id=None):
     cycle = _cycle(cycle_id)
+    if not cycle:
+        return {'status': 'no_data', 'message': 'Siklus belum dipilih. Pilih siklus budidaya terlebih dahulu.', 'ponds': []}
     qs = Pond.objects.all().order_by('name')
     if pond_id:
         qs = qs.filter(pk=pond_id)
@@ -255,7 +267,9 @@ def get_production_summary(cycle_id=None, pond_id=None):
 
 def get_financial_summary(cycle_id=None, date_from=None, date_to=None):
     cycle = _cycle(cycle_id)
-    start = _date(date_from) or (cycle.start_date if cycle else date(2000, 1, 1))
+    if not cycle:
+        return {'status': 'no_data', 'message': 'Siklus belum dipilih. Data keuangan lintas siklus tidak ditampilkan.'}
+    start = _date(date_from) or cycle.start_date
     end = _date(date_to) or timezone.localdate()
     # Use the application's authoritative P&L engine so AI numbers stay
     # consistent with the Finance/P&L screen, including depreciation rules.
@@ -277,9 +291,9 @@ def get_financial_summary(cycle_id=None, date_from=None, date_to=None):
 
 def get_receivables_payables(cycle_id=None):
     cycle = _cycle(cycle_id)
-    qs = TradeAccount.objects.all()
-    if cycle:
-        qs = qs.filter(cycle=cycle)
+    if not cycle:
+        return {'status': 'no_data', 'message': 'Siklus belum dipilih.', 'receivable_outstanding': 0, 'payable_outstanding': 0, 'records': []}
+    qs = TradeAccount.objects.filter(cycle=cycle)
     rows = []
     receivable = payable = Decimal('0')
     for r in qs:
@@ -351,10 +365,9 @@ def execute_tool(name, arguments, *, current_cycle_id=None, current_pond_id=None
     # UI-selected scope is authoritative. The model cannot escape it by
     # supplying another cycle/pond ID. When no scope is selected, the tool may
     # use the active cycle and all ponds.
-    if current_cycle_id is not None:
-        args['cycle_id'] = current_cycle_id
-    elif args.get('cycle_id') is None:
-        args['cycle_id'] = None
+    # Siklus dari aplikasi selalu otoritatif, termasuk ketika belum ada siklus
+    # terpilih (None). Model tidak boleh meminta ID siklus lain.
+    args['cycle_id'] = current_cycle_id
     if current_pond_id is not None and 'pond_id' in args:
         args['pond_id'] = current_pond_id
     try:

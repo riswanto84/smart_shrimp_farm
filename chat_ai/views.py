@@ -26,9 +26,11 @@ def _pond_ai_context(pond, cycle=None):
     The agent now has read-only database tools for historical/deep questions;
     this snapshot remains useful as immediate context and for chat audit logs.
     """
+    if not cycle:
+        return 'Siklus budidaya belum dipilih. Tidak ada data operasional yang boleh dianalisis lintas siklus.'
     if not pond:
         return ''
-    cycle_id = cycle.id if cycle else None
+    cycle_id = cycle.id
     parts = [f'Konteks kolam {pond.name}. Siklus: {cycle.name if cycle else "tidak ditentukan"}.']
     latest_parameter = DailyParameter.objects.filter(pond=pond, cycle_id=cycle_id).order_by('-date', '-created_at').first() if cycle_id else DailyParameter.objects.filter(pond=pond).order_by('-date', '-created_at').first()
     latest_anco = AncoCheck.objects.filter(pond=pond, cycle_id=cycle_id).order_by('-date').first() if cycle_id else AncoCheck.objects.filter(pond=pond).order_by('-date').first()
@@ -145,11 +147,15 @@ def stream_chat(request):
     except ValueError as exc:
         return JsonResponse({'error': str(exc)}, status=400)
 
-    if pond_id:
-        session.pond = get_object_or_404(Pond, id=pond_id)
-        session.save(update_fields=['pond', 'updated_at'])
+    # Scope setiap pesan mengikuti siklus yang sedang dipilih pada topbar.
+    # Jangan memakai session.cycle lama karena pengguna dapat berpindah siklus
+    # tanpa membuat percakapan baru. Pilihan kolam kosong juga harus menghapus
+    # filter kolam sebelumnya.
+    cycle = get_selected_cycle(request)
+    session.cycle = cycle
+    session.pond = get_object_or_404(Pond, id=pond_id) if pond_id else None
+    session.save(update_fields=['cycle', 'pond', 'updated_at'])
 
-    cycle = session.cycle or get_selected_cycle(request)
     context = _pond_ai_context(session.pond, cycle)
     snapshot = {'cycle_id': cycle.id if cycle else None, 'cycle_name': cycle.name if cycle else '', 'pond_id': session.pond_id, 'pond_name': session.pond.name if session.pond else '', 'context_text': context, 'agent_tools_enabled': True}
     user_message = ChatMessage.objects.create(session=session, role='user', message=msg or 'Mohon analisis file terlampir.', context_snapshot=snapshot)
@@ -185,8 +191,10 @@ def stream_chat(request):
         'Jawab dalam Bahasa Indonesia yang jelas, praktis, berbasis data, dan tidak mengarang angka. '
         'Untuk saran budidaya, jelaskan risiko dan tindakan pemantauan. Gunakan format markdown bila membantu. '
         'Anda dapat menganalisis data tambak dan isi dokumen yang diberikan pengguna. '
-        'Untuk pertanyaan tentang data aplikasi, gunakan AI Tools terlebih dahulu. '
-        'Jangan mengarang angka. Data harus mengikuti siklus terpilih dan kolam terpilih bila ada. '
+        'Untuk pertanyaan tentang data aplikasi, WAJIB gunakan AI Tools yang relevan sebelum menjawab. '
+        'Siklus dan kolam dari aplikasi adalah batas data yang mutlak; jangan meminta atau menggunakan ID siklus lain. '
+        'Jika tool mengembalikan no_data atau tidak ada record, katakan data belum tersedia; jangan menyimpulkan nilainya nol. '
+        'Sebutkan siklus, rentang tanggal, dan sumber data yang dipakai bila relevan. Jangan mengarang angka. '
         'Gunakan tools hanya untuk membaca data; Anda tidak boleh mengubah data aplikasi.'
     )
     current_content = msg or 'Analisis file terlampir.'
