@@ -1964,8 +1964,9 @@ def add_siphon_record(request):
             return render(request, 'operations/siphon_form.html', {
                 'ponds': ponds, 'obj': payload, 'errors': errors
             })
+        cycle = get_selected_cycle(request, required=True)
         SiphonRecord.objects.update_or_create(
-            pond_id=payload['pond_id'], date=payload['date'],
+            cycle=cycle, pond_id=payload['pond_id'], date=payload['date'],
             defaults={
                 'technician': request.user,
                 'doc': payload['doc'],
@@ -2601,8 +2602,8 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     obj.save()
                     created += 1
             elif module=='siphon':
-                # Constraint lama unik pond+date, sehingga record lama dipakai kembali.
-                obj=SiphonRecord.objects.filter(pond_id=d['pond_id'],date=d['date']).first()
+                # Identitas siphon mencakup siklus agar histori antarsiklus terpisah.
+                obj=SiphonRecord.objects.filter(cycle=cycle, pond_id=d['pond_id'], date=d['date']).first()
                 if obj and duplicate_mode=='skip': skipped+=1; continue
                 defaults={'cycle':cycle,'technician':request.user,'doc':d['doc'],'dead_count':d['dead_count'],'live_count':d['live_count'],'notes':d.get('notes','')}
                 if obj:

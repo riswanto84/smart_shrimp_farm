@@ -30,7 +30,7 @@ class SamplingRecordAdmin(admin.ModelAdmin):
 @admin.register(SiphonRecord)
 class SiphonRecordAdmin(admin.ModelAdmin):
     list_display = ('date', 'pond', 'doc', 'dead_count', 'live_count', 'daily_total', 'accumulated_total', 'health_indicator')
-    list_filter = ('date', 'pond', 'health_indicator')
+    list_filter = ('cycle', 'date', 'pond', 'health_indicator')
 
 admin.site.register(DailyParameter)
 admin.site.register(Treatment)

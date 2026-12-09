@@ -366,12 +366,31 @@ class SiphonRecord(models.Model):
 
     class Meta:
         ordering = ['-date', 'pond__name']
-        unique_together = [('pond', 'date')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['cycle', 'pond', 'date'],
+                name='uniq_siphon_cycle_pond_date',
+            ),
+        ]
+
+    @classmethod
+    def _recalculate_group(cls, cycle_id, pond_id):
+        """Hitung ulang akumulasi hanya dalam satu siklus dan satu kolam."""
+        qs = cls.objects.filter(pond_id=pond_id, cycle_id=cycle_id).order_by('date', 'pk')
+        running_total = 0
+        for record in qs.only('pk', 'daily_total', 'accumulated_total'):
+            running_total += record.daily_total or 0
+            if record.accumulated_total != running_total:
+                cls.objects.filter(pk=record.pk).update(accumulated_total=running_total)
 
     def save(self, *args, **kwargs):
+        old_group = None
+        if self.pk:
+            old = type(self).objects.filter(pk=self.pk).values('cycle_id', 'pond_id').first()
+            if old:
+                old_group = (old['cycle_id'], old['pond_id'])
+
         self.daily_total = (self.dead_count or 0) + (self.live_count or 0)
-        previous_total = SiphonRecord.objects.filter(pond=self.pond, date__lt=self.date).aggregate(s=models.Sum('daily_total'))['s'] or 0
-        self.accumulated_total = previous_total + self.daily_total
         if self.dead_count >= 100:
             self.health_indicator = 'Risiko tinggi - mortalitas meningkat'
         elif self.dead_count >= 30:
@@ -380,7 +399,28 @@ class SiphonRecord(models.Model):
             self.health_indicator = 'Normal terkendali'
         else:
             self.health_indicator = 'Aman'
+
+        # update_or_create() dapat meneruskan update_fields. Pastikan field
+        # turunan ikut tersimpan sebelum perhitungan ulang membaca database.
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {
+                'daily_total', 'accumulated_total', 'health_indicator'
+            }
+
+        # Simpan dahulu, lalu hitung ulang seluruh urutan agar edit tanggal,
+        # perubahan kolam/siklus, dan input mundur tidak merusak saldo kumulatif.
         super().save(*args, **kwargs)
+        new_group = (self.cycle_id, self.pond_id)
+        if old_group and old_group != new_group:
+            type(self)._recalculate_group(*old_group)
+        type(self)._recalculate_group(*new_group)
+        self.refresh_from_db(fields=['daily_total', 'accumulated_total', 'health_indicator'])
+
+    def delete(self, *args, **kwargs):
+        group = (self.cycle_id, self.pond_id)
+        result = super().delete(*args, **kwargs)
+        type(self)._recalculate_group(*group)
+        return result
 
     def __str__(self):
         return f'Siphon {self.pond} - {self.date}'
