@@ -304,14 +304,24 @@ def _parameter_risk(obj):
         return 'Perhatian', risk[0]
     return 'Baik', 'Parameter utama dalam rentang aman.'
 
-def _sampling_pond_meta():
+def _sampling_pond_meta(cycle=None):
     today = timezone.localdate()
     meta = {}
     for pond in Pond.objects.all():
-        latest_sample = SamplingRecord.objects.filter(pond=pond).order_by('-date').first()
-        stocking = Stocking.objects.filter(pond=pond).order_by('-date').first()
-        latest_daily = DailyPondRecord.objects.filter(pond=pond).order_by('-date').first()
-        feed_total = DailyPondRecord.objects.filter(pond=pond, date__lte=today).aggregate(s=Sum('daily_feed_kg'))['s'] or Decimal('0')
+        # Metadata form juga wajib mengikuti siklus aktif agar ABW Last,
+        # tebar, dan pakan tidak terbawa dari siklus sebelumnya.
+        latest_sample = SamplingRecord.objects.filter(
+            pond=pond, cycle_id=getattr(cycle, 'id', None)
+        ).order_by('-date', '-pk').first()
+        stocking = Stocking.objects.filter(
+            pond=pond, cycle_id=getattr(cycle, 'id', None)
+        ).order_by('-date', '-pk').first()
+        latest_daily = DailyPondRecord.objects.filter(
+            pond=pond, cycle_id=getattr(cycle, 'id', None)
+        ).order_by('-date', '-pk').first()
+        feed_total = DailyPondRecord.objects.filter(
+            pond=pond, date__lte=today, cycle_id=getattr(cycle, 'id', None)
+        ).aggregate(s=Sum('daily_feed_kg'))['s'] or Decimal('0')
         meta[str(pond.id)] = {
             'last_abw': _float(latest_sample.abw_g if latest_sample else 0),
             'last_date': latest_sample.date.isoformat() if latest_sample else '',
@@ -1890,7 +1900,7 @@ def add_sampling_record(request):
             return render(request, 'operations/sampling_form.html', {
                 'ponds': ponds,
                 'today': timezone.localdate(),
-                'pond_meta': _sampling_pond_meta(),
+                'pond_meta': _sampling_pond_meta(get_selected_cycle(request)),
                 'errors': errors,
             })
         SamplingRecord.objects.create(
@@ -1915,7 +1925,7 @@ def add_sampling_record(request):
     return render(request, 'operations/sampling_form.html', {
         'ponds': ponds,
         'today': timezone.localdate(),
-        'pond_meta': _sampling_pond_meta(),
+        'pond_meta': _sampling_pond_meta(get_selected_cycle(request)),
     })
 
 
@@ -2326,7 +2336,7 @@ def edit_sampling_record(request, pk):
             for msg in errors.values():
                 messages.error(request, msg)
             return render(request, 'operations/sampling_form.html', {
-                'ponds': ponds, 'today': timezone.localdate(), 'pond_meta': _sampling_pond_meta(),
+                'ponds': ponds, 'today': timezone.localdate(), 'pond_meta': _sampling_pond_meta(get_selected_cycle(request)),
                 'obj': obj, 'mode': 'edit', 'errors': errors
             })
         obj.pond_id = payload['pond_id']
@@ -2347,7 +2357,7 @@ def edit_sampling_record(request, pk):
         obj.save()
         messages.success(request, 'Data sampling berhasil diperbarui dan dihitung ulang otomatis.')
         return redirect('operations:sampling_records')
-    return render(request, 'operations/sampling_form.html', {'ponds': ponds, 'today': timezone.localdate(), 'pond_meta': _sampling_pond_meta(), 'obj': obj, 'mode': 'edit'})
+    return render(request, 'operations/sampling_form.html', {'ponds': ponds, 'today': timezone.localdate(), 'pond_meta': _sampling_pond_meta(get_selected_cycle(request)), 'obj': obj, 'mode': 'edit'})
 
 
 @login_required
@@ -2567,14 +2577,11 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                         if field not in provided_fields:
                             defaults.pop(field, None)
 
-                # Data sampling lama dapat memiliki cycle NULL atau cycle berbeda.
-                # Cari dahulu berdasarkan kolam+tanggal agar import benar-benar
-                # memperbarui baris yang tampil, bukan membuat duplikat tersembunyi.
-                # Gunakan satu record kanonik untuk kombinasi kolam+tanggal.
-                # Versi sebelumnya memilih ID paling besar sehingga kartu dapat
-                # membaca duplikat yang berbeda dari baris pertama pada tabel.
+                # Identitas import sampling mencakup siklus. Jangan pernah
+                # mengambil/memindahkan/menghapus record dari siklus lain hanya
+                # karena kolam dan tanggalnya sama.
                 matches = SamplingRecord.objects.filter(
-                    pond_id=d['pond_id'], date=d['date']
+                    cycle=cycle, pond_id=d['pond_id'], date=d['date']
                 ).order_by('id')
                 obj = matches.first()
                 if obj and duplicate_mode == 'skip':
@@ -2587,9 +2594,6 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     # ADG telah dihitung ulang dari ABW Today dan ABW Last / 7.
                     obj._preserve_imported_metrics = bool(d.get('preserve_imported_metrics'))
                     obj.save()
-                    # Hapus duplikat lama setelah record kanonik berhasil disimpan,
-                    # agar tabel, kartu, ekspor, dan dashboard membaca data yang sama.
-                    matches.exclude(pk=obj.pk).delete()
                     updated += 1
                 else:
                     obj = SamplingRecord(

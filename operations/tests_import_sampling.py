@@ -39,3 +39,51 @@ class SamplingImportParserTest(TestCase):
         self.assertEqual(data['fr_percent'], '4.49')
         self.assertEqual(data['population_index'], 226000)
         self.assertEqual(data['index_score'], '0.68')
+
+
+class SamplingCycleIsolationTest(TestCase):
+    """Sampling Siklus aktif tidak boleh memakai ABW dari siklus sebelumnya."""
+
+    def setUp(self):
+        from cultivation.models import CultivationCycle
+        self.pond = Pond.objects.create(code='K-CYCLE', name='Kolam Uji Siklus')
+        self.cycle8 = CultivationCycle.objects.create(
+            name='Siklus 8', start_date=date(2026, 1, 1), status='completed'
+        )
+        self.cycle9 = CultivationCycle.objects.create(
+            name='Siklus 9', start_date=date(2026, 12, 1), status='active'
+        )
+
+    def _sample(self, cycle, sample_date, weight, count):
+        from operations.models import SamplingRecord
+        return SamplingRecord.objects.create(
+            cycle=cycle,
+            pond=self.pond,
+            date=sample_date,
+            doc=30,
+            sample_weight_g=weight,
+            sample_count=count,
+        )
+
+    def test_does_not_use_previous_cycle_as_abw_last(self):
+        from operations.models import SamplingRecord
+        self._sample(self.cycle8, date(2026, 11, 20), 29.89, 1)
+
+        current = self._sample(self.cycle9, date(2026, 12, 15), 29, 16)
+
+        current.refresh_from_db()
+        self.assertEqual(current.abw_last_g, 0)
+        self.assertEqual(current.adg_weekly, 0)
+        self.assertEqual(
+            SamplingRecord.objects.filter(cycle=self.cycle8, pond=self.pond).count(), 1
+        )
+
+    def test_uses_previous_sampling_from_same_cycle_only(self):
+        self._sample(self.cycle8, date(2026, 12, 1), 29.89, 1)
+        self._sample(self.cycle9, date(2026, 12, 8), 24, 16)  # ABW 1.50 g
+
+        current = self._sample(self.cycle9, date(2026, 12, 15), 28.8, 16)  # ABW 1.80 g
+
+        current.refresh_from_db()
+        self.assertEqual(current.abw_last_g, 1.50)
+        self.assertEqual(current.adg_weekly, 0.043)

@@ -168,6 +168,12 @@ def parse_sampling(path):
             elif top_key == 'doc': mapping['doc'] = idx
             elif top_key in {'fcr'}: mapping['fcr'] = idx
             elif top_key in {'pakankomulatif', 'pakankumulatif', 'pakankumulatifkg'}: mapping['cumulative_feed_kg'] = idx
+
+            # Laporan teknisi memakai header bertingkat: grup "Pakan" di baris
+            # atas dan "Komulatif (kg)" di subheader. Kenali pasangan ini agar
+            # kolom Pakan Kumulatif tidak bergeser ke kolom Tebar/F-D.
+            if parent.startswith('pakan') and any(token in sub_key for token in ('komulatif', 'kumulatif', 'cumulative')):
+                mapping['cumulative_feed_kg'] = idx
             elif top_key in {'tebar', 'jumlahtebar'}: mapping['stocking_count'] = idx
             elif top_key in {'fd', 'fdpakanharian'}: mapping['daily_feed_kg'] = idx
             elif top_key in {'fr', 'frpersen'}: mapping['fr_percent'] = idx

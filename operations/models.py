@@ -263,7 +263,14 @@ class SamplingRecord(models.Model):
         self.abw_g = raw_abw.quantize(Decimal('0.01')) if raw_abw else Decimal('0')
         self.size = (Decimal('1000') / raw_abw).quantize(Decimal('0.01')) if raw_abw else Decimal('0')
 
-        prev = SamplingRecord.objects.filter(pond=self.pond, date__lt=self.date).order_by('-date').first()
+        # Riwayat ABW harus terisolasi per siklus. Tanpa filter cycle,
+        # sampling terakhir Siklus 8 dapat terbaca sebagai ABW Last Siklus 9.
+        previous_qs = SamplingRecord.objects.filter(
+            pond=self.pond,
+            date__lt=self.date,
+            cycle_id=self.cycle_id,
+        )
+        prev = previous_qs.order_by('-date', '-pk').first()
         if prev:
             self.abw_last_g = _d(prev.abw_g)
             self.sampling_interval_days = max((self.date - prev.date).days, 1)
@@ -290,14 +297,20 @@ class SamplingRecord(models.Model):
             self.adg_weekly = Decimal('0')
         self.adg_cumulative = (_d(self.abw_g) / Decimal(self.doc)).quantize(Decimal('0.001')) if self.doc and self.abw_g else Decimal('0')
 
-        stocking = Stocking.objects.filter(pond=self.pond, date__lte=self.date).order_by('-date').first()
+        stocking = Stocking.objects.filter(
+            pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
+        ).order_by('-date', '-pk').first()
         if stocking and not self.stocking_count:
             self.stocking_count = stocking.seed_count
 
         if not self.cumulative_feed_kg:
-            feed_total = DailyPondRecord.objects.filter(pond=self.pond, date__lte=self.date).aggregate(s=models.Sum('daily_feed_kg'))['s'] or Decimal('0')
+            feed_total = DailyPondRecord.objects.filter(
+                pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
+            ).aggregate(s=models.Sum('daily_feed_kg'))['s'] or Decimal('0')
             self.cumulative_feed_kg = feed_total
-        latest_feed = DailyPondRecord.objects.filter(pond=self.pond, date__lte=self.date).order_by('-date').first()
+        latest_feed = DailyPondRecord.objects.filter(
+            pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
+        ).order_by('-date', '-pk').first()
         if latest_feed and not self.daily_feed_kg:
             self.daily_feed_kg = latest_feed.daily_feed_kg or Decimal('0')
 
