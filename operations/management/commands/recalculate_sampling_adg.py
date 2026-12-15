@@ -8,10 +8,11 @@ Pemakaian:
 from collections import defaultdict
 from decimal import Decimal
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from operations.models import SamplingRecord
+from cultivation.models import CultivationCycle
 
 
 class Command(BaseCommand):
@@ -23,8 +24,16 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         qs = SamplingRecord.objects.filter(cycle_id__isnull=False).select_related("cycle", "pond")
-        if options.get("cycle_id"):
-            qs = qs.filter(cycle_id=options["cycle_id"])
+        if options.get("cycle_id") is not None:
+            cycle_id = options["cycle_id"]
+            if not CultivationCycle.objects.filter(pk=cycle_id).exists():
+                raise CommandError(
+                    f"Siklus dengan ID {cycle_id} tidak ditemukan. "
+                    "Periksa ID dengan: python manage.py shell -c "
+                    "\"from cultivation.models import CultivationCycle; "
+                    "print(list(CultivationCycle.objects.values('id','name','status')))\""
+                )
+            qs = qs.filter(cycle_id=cycle_id)
 
         groups = defaultdict(list)
         for row in qs.order_by("cycle_id", "pond_id", "date", "pk"):

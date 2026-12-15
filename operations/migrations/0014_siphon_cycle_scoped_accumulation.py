@@ -18,9 +18,15 @@ def remove_legacy_pond_date_unique_if_present(apps, schema_editor):
     for name, details in constraints.items():
         columns = details.get("columns") or []
         if details.get("unique") and len(columns) == 2 and set(columns) == set(expected_columns):
-            schema_editor.execute(
-                schema_editor._delete_constraint_sql(schema_editor.sql_delete_constraint, SiphonRecord, name)
+            # Legacy constraint berasal dari unique_together=("pond", "date").
+            # alter_unique_together adalah API SchemaEditor yang tepat dan
+            # didukung PostgreSQL maupun SQLite (SQLite akan rebuild table).
+            schema_editor.alter_unique_together(
+                SiphonRecord,
+                [("pond", "date")],
+                [],
             )
+            break
 
 
 def recalculate_existing_siphon_totals(apps, schema_editor):

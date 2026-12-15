@@ -55,13 +55,13 @@ class SamplingCycleIsolationTest(TestCase):
             name='Siklus 9', start_date=date(2026, 12, 1), status='active'
         )
 
-    def _sample(self, cycle, sample_date, weight, count):
+    def _sample(self, cycle, sample_date, weight, count, doc=30):
         from operations.models import SamplingRecord
         return SamplingRecord.objects.create(
             cycle=cycle,
             pond=self.pond,
             date=sample_date,
-            doc=30,
+            doc=doc,
             sample_weight_g=weight,
             sample_count=count,
         )
@@ -81,7 +81,7 @@ class SamplingCycleIsolationTest(TestCase):
 
     def test_uses_previous_sampling_from_same_cycle_only(self):
         self._sample(self.cycle8, date(2026, 12, 1), 29.89, 1)
-        self._sample(self.cycle9, date(2026, 12, 8), 24, 16)  # ABW 1.50 g
+        self._sample(self.cycle9, date(2026, 12, 8), 24, 16, doc=23)  # ABW 1.50 g, DOC 23
 
         current = self._sample(self.cycle9, date(2026, 12, 15), 28.8, 16)  # ABW 1.80 g
 
