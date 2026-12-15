@@ -192,7 +192,7 @@ Kolam: {pond_name}
 Periode: {ctx['start']} s.d. {ctx['today']}
 Data harian terakhir: DOC {getattr(d,'doc','-')}, pakan harian {getattr(d,'daily_feed_kg','-')} kg, cuaca {getattr(d,'weather','-')}
 Anco terakhir: {getattr(a,'appetite_status','-')} - {getattr(a,'recommendation','-')}
-Sampling terakhir: ABW {getattr(s,'abw_g','-')} g, Size {getattr(s,'size','-')}, ADG {getattr(s,'adg_weekly','-')}, FCR {getattr(s,'fcr','-')} (Pakan Kumulatif/Biomassa Index), Biomassa FR {getattr(s,'biomass_kg','-')} kg, Biomassa Index {getattr(s,'biomass_index_kg','-')} kg, SR FR estimasi {getattr(s,'estimated_sr','-')}%, SR Index estimasi {getattr(s,'sr_index_percent','-')}%
+Sampling terakhir: ABW {getattr(s,'abw_g','-')} g, Size {getattr(s,'size','-')}, ADG {getattr(s,'adg_weekly','-')}, FCR interval {getattr(s,'fcr','-')} (tambahan pakan / pertambahan biomassa Index tervalidasi; '-' bila belum tersedia), Biomassa FR {getattr(s,'biomass_kg','-')} kg, Biomassa Index {getattr(s,'biomass_index_kg','-')} kg, SR FR estimasi {getattr(s,'estimated_sr','-')}%, SR Index estimasi {getattr(s,'sr_index_percent','-')}%
 Siphon terakhir: mati {getattr(siphon,'dead_count','-')} ekor, hidup {getattr(siphon,'live_count','-')} ekor, indikator {getattr(siphon,'health_indicator','-')}
 Parameter air terakhir: DO malam {getattr(p,'do_night','-')}, DO pagi {getattr(p,'do_morning','-')}, pH sore {getattr(p,'ph_evening','-')}, suhu {getattr(p,'temperature','-')}, salinitas {getattr(p,'salinity','-')}
 Total pakan 7 hari: {ctx['feed_7d']} kg. Total mati siphon 7 hari: {ctx['dead_7d']} ekor. Omzet 7 hari: {ctx['revenue_7d']}. Biaya 7 hari: {ctx['expense_7d']}.

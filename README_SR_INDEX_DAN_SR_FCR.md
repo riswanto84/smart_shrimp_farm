@@ -1,7 +1,7 @@
-# SR Index dan SR FCR — Indikator Estimasi
+# Rasio Populasi terhadap Tebar — Estimasi FR dan Index
 
-Dashboard memisahkan dua estimasi:
-- **SR Index** = Populasi Index / Tebar × 100.
-- **SR FCR** = estimasi populasi yang diturunkan dari Biomassa Index (Pakan Kumulatif / FCR), ABW, dan Tebar.
-
-Keduanya bukan pengukuran SR biologis langsung. Jika hasil >100%, aplikasi mempertahankan angka mentah untuk diagnosis dan memberi peringatan; angka tidak dipotong diam-diam menjadi 100%. Periksa jumlah tebar, Populasi Index, F/D, FR, pakan kumulatif, FCR, dan ABW.
+- **Rasio FR Estimasi** = Populasi FR hasil pendekatan F/D dan FR dibagi jumlah tebar × 100.
+- **Rasio Index Estimasi** = Populasi Index yang diinput dibagi jumlah tebar × 100.
+- Kedua angka merupakan rasio estimasi populasi terhadap tebar, bukan SR aktual terukur.
+- Nilai di atas 100% atau populasi yang belum diinput harus ditandai dan diverifikasi; jangan dipotong otomatis menjadi 100%.
+- Populasi Index tidak diisi otomatis dari Populasi FR agar dua metode tidak tercampur.

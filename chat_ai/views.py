@@ -42,7 +42,7 @@ def _pond_ai_context(pond, cycle=None):
     if latest_anco:
         parts.append(f'Cek anco {latest_anco.date}: pakan {latest_anco.daily_feed_kg} kg, status {latest_anco.appetite_status}, rekomendasi {latest_anco.recommendation}.')
     if latest_sampling:
-        parts.append(f'Sampling {latest_sampling.date}: DOC {latest_sampling.doc}, ABW {latest_sampling.abw_g} g, size {latest_sampling.size}, ADG {latest_sampling.adg_weekly}, FCR {latest_sampling.fcr}, biomassa index {latest_sampling.biomass_index_kg} kg, SR index {latest_sampling.sr_index_percent}%, populasi index {latest_sampling.population_index}.')
+        parts.append(f'Sampling {latest_sampling.date}: DOC {latest_sampling.doc}, ABW {latest_sampling.abw_g} g, size {latest_sampling.size}, ADG {latest_sampling.adg_weekly}, FCR interval {latest_sampling.fcr} (jika tersedia), biomassa index {latest_sampling.biomass_index_kg} kg, SR index {latest_sampling.sr_index_percent}%, populasi index {latest_sampling.population_index}.')
     if latest_siphon:
         parts.append(f'Siphon {latest_siphon.date}: mati {latest_siphon.dead_count} ekor, hidup tersiphon {latest_siphon.live_count} ekor, indikator {latest_siphon.health_indicator}.')
     if latest_harvest:

@@ -5,7 +5,7 @@
 - ADG Accum (ABW/DOC) tidak lagi dipakai sebagai pengganti ADG Actual pada proyeksi.
 - SR FR dan SR Index di atas 100% tetap ditampilkan sebagai angka estimasi mentah, tetapi diberi peringatan; tidak diklaim sebagai SR biologis.
 - Populasi dan biomassa Index menjadi basis utama estimasi operasional/proyeksi. Nilai FR tetap tersedia sebagai estimasi pembanding.
-- FCR konsisten dengan workbook: Pakan Kumulatif / Biomassa Index.
+- FCR interval menggunakan tambahan pakan dan pertambahan biomassa tervalidasi.
 - Estimasi panen menggunakan target size dan target ADG pada Master Siklus; bukan pesan generik "mendekati panen parsial".
 - Import laporan lebar menghitung ulang metrik turunan dari input dasar.
 - Tidak ada perubahan kolom database. Migration 0016 hanya menyelaraskan metadata help_text ADG.

@@ -87,7 +87,7 @@ class SamplingCycleIsolationTest(TestCase):
 
         current.refresh_from_db()
         self.assertEqual(current.abw_last_g, 1.50)
-        self.assertEqual(current.adg_weekly, 0.043)
+        self.assertEqual(current.adg_weekly, Decimal("0.043"))
 
 
     def test_ignores_higher_doc_record_even_if_mislabeled_with_active_cycle(self):
@@ -213,7 +213,7 @@ class SamplingMetricsConsistencyTest(TestCase):
         self.assertEqual(sample.estimated_sr, Decimal('113.93'))
         self.assertEqual(sample.biomass_index_kg, Decimal('362.50'))
         self.assertEqual(sample.sr_index_percent, Decimal('100.00'))
-        self.assertEqual(sample.fcr, Decimal('1.034'))
+        self.assertEqual(sample.fcr, Decimal("0.000"))  # sampling pertama belum punya interval FCR
         self.assertFalse(sample.sr_fr_is_valid)
         self.assertTrue(sample.sr_index_is_valid)
         self.assertIn('melebihi jumlah tebar', sample.sr_fr_warning)
@@ -270,5 +270,49 @@ class SamplingMetricsConsistencyTest(TestCase):
         self.assertEqual(sample.estimated_sr, Decimal('113.93'))
         self.assertEqual(sample.biomass_kg, Decimal('412.98'))
         self.assertEqual(sample.biomass_index_kg, Decimal('362.50'))
-        self.assertEqual(sample.fcr, Decimal('1.034'))
+        self.assertEqual(sample.fcr, Decimal("0.000"))  # sampling pertama belum punya interval FCR
         self.assertNotIn('mendekati target panen parsial', sample.harvest_estimation.lower())
+
+    def test_interval_fcr_uses_feed_delta_biomass_gain_and_partial_harvest(self):
+        from operations.models import SamplingRecord, Harvest
+        first = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 1), doc=16,
+            sample_weight_g=Decimal("24"), sample_count=16,
+            cumulative_feed_kg=Decimal("100"), stocking_count=200000,
+            population_index=200000,
+        )
+        first.refresh_from_db()
+        self.assertEqual(first.biomass_index_kg, Decimal("300.00"))
+        self.assertEqual(first.fcr, Decimal("0.000"))
+
+        Harvest.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 10),
+            harvest_type="Parsial", size_text="500", total_kg=Decimal("20"),
+        )
+        second = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal("32"), sample_count=16,
+            cumulative_feed_kg=Decimal("250"), stocking_count=200000,
+            population_index=200000,
+        )
+        second.refresh_from_db()
+        # (250-100) kg pakan / (400 kg biomassa + 20 kg panen - 300 kg awal)
+        self.assertEqual(second.biomass_index_kg, Decimal("400.00"))
+        self.assertEqual(second.fcr, Decimal("1.250"))
+
+    def test_missing_population_index_is_not_filled_from_fr_estimate(self):
+        from operations.models import SamplingRecord
+        sample = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal("29"), sample_count=16,
+            daily_feed_kg=Decimal("28"), fr_percent=Decimal("6.78"),
+            stocking_count=200000, population_index=0,
+        )
+        sample.refresh_from_db()
+        self.assertGreater(sample.population, 0)
+        self.assertEqual(sample.population_index, 0)
+        self.assertEqual(sample.biomass_index_kg, Decimal("0.00"))
+        self.assertEqual(sample.sr_index_percent, Decimal("0.00"))
+        self.assertFalse(sample.sr_index_is_valid)
+        self.assertIn("belum diinput", sample.sr_index_warning)
+

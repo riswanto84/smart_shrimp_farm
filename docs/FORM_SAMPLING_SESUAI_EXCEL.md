@@ -20,10 +20,10 @@
 - SR FR estimasi = Populasi FR / Tebar × 100
 - Biomassa Index = Populasi Index × ABW Today / 1000
 - SR Index estimasi = Populasi Index / Tebar × 100
-- FCR = Pakan Kumulatif / Biomassa Index (mengikuti workbook sampling yang dipakai)
+- FCR Interval = (Pakan Kumulatif sekarang − sebelumnya) / (Biomassa Index sekarang + panen interval − Biomassa Index sebelumnya); sampling pertama atau baseline tidak lengkap ditampilkan belum tersedia.
 
 ## Validasi
-- SR FR dan SR Index adalah estimasi metode, bukan pengukuran SR biologis langsung.
+- SR FR dan SR Index adalah estimasi rasio populasi terhadap tebar, bukan pengukuran SR biologis langsung. Populasi Index kosong tidak diisi otomatis dari metode FR.
 - Nilai SR estimasi di atas 100% tidak dipotong diam-diam; aplikasi memberi peringatan untuk memeriksa Tebar, F/D, FR, dan Populasi Index.
 - Estimasi target size menggunakan target size dan target ADG pada Master Siklus. Jika ADG aktual antar-sampling belum tersedia, target ADG dipakai sebagai asumsi dan ditandai pada keterangan.
 - Estimasi target size bukan rekomendasi panen parsial. Keputusan panen tetap mempertimbangkan harga, kesehatan udang, dan kondisi pasar.

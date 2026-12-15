@@ -6,7 +6,7 @@ Perubahan utama:
 - Size dihitung dari ABW presisi penuh.
 - Populasi FR dihitung dari Biomassa FR × Size presisi penuh.
 - Biomassa Index dihitung dari Populasi Index × ABW presisi / 1000.
-- FCR dihitung sesuai Excel: Pakan Kumulatif / Biomassa Index.
+- FCR dihitung per interval dari tambahan pakan dibagi pertambahan biomassa Index ditambah biomassa panen dalam interval; tidak tersedia pada sampling pertama.
 - Kartu Rata-rata FCR memakai batch sampling terakhir dan rumus yang sama.
 - Form input sampling menampilkan FCR dengan rumus Biomassa Index.
 

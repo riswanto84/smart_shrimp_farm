@@ -224,7 +224,7 @@ class SamplingRecord(models.Model):
     sr_index_percent = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text='Estimasi SR% Index = Populasi Index / Tebar x 100')
     biomass_kg = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text='Biomassa FR = F/D / FR x 100')
     biomass_index_kg = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text='Biomassa Index = Populasi Index / Size')
-    fcr = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='FCR = Pakan Kumulatif / Biomassa Index')
+    fcr = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='FCR interval = pakan interval / (kenaikan biomassa Index + panen interval); kosong jika belum ada pembanding')
     population = models.PositiveBigIntegerField(default=0, help_text='Populasi FR = Biomassa FR x Size')
     population_index = models.PositiveBigIntegerField(default=0, help_text='Populasi Index')
 
@@ -245,28 +245,34 @@ class SamplingRecord(models.Model):
     @property
     def sr_fr_is_valid(self):
         """SR FR adalah estimasi berbasis pakan; >100% menandakan input tidak konsisten."""
-        return bool(self.stocking_count) and Decimal(str(self.estimated_sr or 0)) <= Decimal("100")
+        value = Decimal(str(self.estimated_sr or 0))
+        return bool(self.stocking_count and self.population > 0) and Decimal("0") < value <= Decimal("100")
 
     @property
     def sr_index_is_valid(self):
         """SR Index hanya valid pada rentang 0–100% terhadap jumlah tebar."""
-        return bool(self.stocking_count) and Decimal(str(self.sr_index_percent or 0)) <= Decimal("100")
+        value = Decimal(str(self.sr_index_percent or 0))
+        return bool(self.stocking_count and self.population_index > 0) and Decimal("0") < value <= Decimal("100")
 
     @property
     def sr_fr_warning(self):
         if not self.stocking_count:
-            return "Jumlah tebar belum tersedia; SR FR tidak dapat divalidasi."
+            return "Jumlah tebar belum tersedia; estimasi rasio populasi FR tidak dapat dihitung."
+        if self.population <= 0:
+            return "Estimasi populasi FR belum tersedia; periksa F/D dan FR."
         if Decimal(str(self.estimated_sr or 0)) > Decimal("100"):
             return "Estimasi populasi FR melebihi jumlah tebar. Periksa F/D, FR, dan data tebar; angka ini bukan SR aktual."
-        return ""
+        return "Estimasi berbasis FR, bukan SR aktual terukur."
 
     @property
     def sr_index_warning(self):
         if not self.stocking_count:
-            return "Jumlah tebar belum tersedia; SR Index tidak dapat divalidasi."
+            return "Jumlah tebar belum tersedia; estimasi rasio populasi Index tidak dapat dihitung."
+        if self.population_index <= 0:
+            return "Populasi Index belum diinput; estimasi SR Index tidak tersedia."
         if Decimal(str(self.sr_index_percent or 0)) > Decimal("100"):
             return "Populasi Index melebihi jumlah tebar. Periksa input Populasi Index dan data tebar."
-        return ""
+        return "Estimasi berbasis Populasi Index, bukan SR aktual terukur."
 
     def _build_harvest_estimation(self, raw_abw):
         """Estimasi tanggal mencapai target size siklus, bukan rekomendasi panen."""
@@ -384,25 +390,41 @@ class SamplingRecord(models.Model):
             if self.stocking_count else Decimal("0")
         )
 
-        # Populasi Index merupakan input pembanding terpisah. Jika kosong,
-        # gunakan populasi FR sebagai fallback kompatibilitas data lama.
-        if not self.population_index:
-            self.population_index = self.population
+        # Populasi Index adalah input mandiri. Jangan mengisi otomatis dari
+        # Populasi FR karena kedua metode berbeda dan fallback dapat membuat
+        # SR Index tampak 100% tanpa data Index yang benar-benar diinput.
         self.biomass_index_kg = (
             (_d(self.population_index) * raw_abw / Decimal("1000")).quantize(Decimal("0.01"))
             if self.population_index and raw_abw > 0 else Decimal("0")
         )
         self.sr_index_percent = (
             (_d(self.population_index) / Decimal(int(self.stocking_count)) * Decimal("100")).quantize(Decimal("0.01"))
-            if self.stocking_count else Decimal("0")
+            if self.stocking_count and self.population_index > 0 else Decimal("0")
         )
 
-        # FCR kanonik mengikuti workbook sampling yang digunakan: Pakan
-        # Kumulatif ÷ Biomassa Index. Jangan mencampur basis Biomassa FR.
-        self.fcr = (
-            (_d(self.cumulative_feed_kg) / _d(self.biomass_index_kg)).quantize(Decimal("0.001"))
-            if self.cumulative_feed_kg and self.biomass_index_kg > 0 else Decimal("0")
-        )
+        # FCR interval menggunakan pakan tambahan sejak sampling sebelumnya
+        # dibagi pertambahan biomassa Index ditambah biomassa yang dipanen
+        # selama interval. Pada sampling pertama / data dasar tidak lengkap,
+        # FCR sengaja 0 (ditampilkan '-') agar tidak menyajikan rasio semu.
+        self.fcr = Decimal("0")
+        if (
+            previous
+            and self.biomass_index_kg > 0
+            and _d(previous.biomass_index_kg) > 0
+            and _d(previous.cumulative_feed_kg) > 0
+        ):
+            feed_delta = _d(self.cumulative_feed_kg) - _d(previous.cumulative_feed_kg)
+            harvest_kg = Harvest.objects.filter(
+                pond_id=self.pond_id,
+                cycle_id=self.cycle_id,
+                date__gt=previous.date,
+                date__lte=self.date,
+            ).aggregate(total=models.Sum("total_kg"))["total"] or Decimal("0")
+            biomass_gain = (
+                _d(self.biomass_index_kg) + _d(harvest_kg) - _d(previous.biomass_index_kg)
+            )
+            if feed_delta >= 0 and biomass_gain > 0:
+                self.fcr = (feed_delta / biomass_gain).quantize(Decimal("0.001"))
 
         # Estimasi selalu dihitung ulang; teks impor lama seperti "mendekati
         # panen parsial" tidak dipercaya sebagai keputusan panen.

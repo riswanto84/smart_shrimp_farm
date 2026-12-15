@@ -485,21 +485,16 @@ def growth_prediction_dashboard(request):
         latest_abw = _float(latest.abw_g)
         latest_size = 1000.0 / latest_abw if latest_abw > 0 else 0
         adg = estimate_adg(records)
-        population = int(latest.population_index or latest.population or 0)
-        if population <= 0:
-            stocking = int(latest.stocking_count or getattr(pond, 'capacity_seed', 0) or 0)
-            sr = _float(latest.sr_index_percent)
-            if not (0 < sr <= 100):
-                fr_sr = _float(latest.estimated_sr)
-                sr = fr_sr if 0 < fr_sr <= 100 else _float(getattr(selected_cycle, 'target_sr_percent', 85) or 85)
-            population = round(stocking * sr / 100.0) if stocking and sr else 0
+        population = int(latest.population_index or 0)
+        # Proyeksi populasi operasional hanya memakai Populasi Index yang
+        # benar-benar diinput. Jangan mengarang populasi dari target SR atau FR.
 
         if is_completed:
             actual = []
             for sample in records:
                 abw = _float(sample.abw_g)
                 size = 1000.0 / abw if abw > 0 else 0
-                biomass = _float(sample.biomass_index_kg) or _float(sample.biomass_kg)
+                biomass = _float(sample.biomass_index_kg)
                 actual.append({'doc': int(sample.doc or 0), 'date': sample.date.strftime('%d %b %Y'),
                     'abw': round(abw, 2), 'size': round(size, 1),
                     'biomass_ton': round(biomass / 1000.0, 3),
@@ -511,7 +506,7 @@ def growth_prediction_dashboard(request):
                 'latest_doc': latest_doc, 'latest_abw': round(latest_abw, 2),
                 'latest_size': round(latest_size, 1), 'adg': round(adg, 3),
                 'fcr': round(_float(latest.fcr), 3), 'population': 0,
-                'population_at_latest_sampling': int(latest.population_index or latest.population or 0),
+                'population_at_latest_sampling': int(latest.population_index or 0),
                 'population_before_partial': 0, 'partial_harvest_kg_after_sampling': 0,
                 'partial_harvest_population_after_sampling': 0,
                 'mortality_population_after_sampling': 0, 'projected_size': latest_size,
@@ -564,11 +559,11 @@ def growth_prediction_dashboard(request):
         for sample in records:
             abw = _float(sample.abw_g)
             size = 1000.0 / abw if abw > 0 else 0
-            biomass = _float(sample.biomass_index_kg) or _float(sample.biomass_kg)
+            biomass = _float(sample.biomass_index_kg)
             if biomass <= 0:
-                pop = int(sample.population_index or sample.population or 0)
+                pop = int(sample.population_index or 0)
                 biomass = pop * abw / 1000.0 if pop and abw else 0
-            sample_population = int(sample.population_index or sample.population or 0)
+            sample_population = int(sample.population_index or 0)
             sample_sr_index = _float(sample.sr_index_percent)
             if sample_sr_index <= 0 and sample_population and int(sample.stocking_count or 0):
                 sample_sr_index = sample_population / int(sample.stocking_count) * 100
@@ -817,80 +812,42 @@ def production_dashboard(request):
         sum((_float(x.abw_g) for x in latest_samples), 0.0) / len(latest_samples)
         if latest_samples else 0
     )
-    # SR pada dashboard dipisahkan menjadi dua metode agar pengguna dapat
-    # membandingkan estimasi populasi berdasarkan Index dan berdasarkan FCR.
-    #
-    # SR Index = Populasi Index / Tebar x 100
-    # SR FCR   = ((Pakan Kumulatif / FCR) x 1000 / ABW) / Tebar x 100
+    # Dua rasio populasi tetap dipisahkan sebagai ESTIMASI. Tidak ada
+    # pengukuran SR aktual jika populasi hidup belum dihitung/diukur langsung.
+    # SR FR memakai estimasi populasi dari F/D dan FR; SR Index memakai input
+    # Populasi Index. FCR tidak dipakai untuk menurunkan SR karena FCR interval
+    # bukan faktor survival dan membuat perhitungan menjadi sirkular.
     def calculate_sr_metrics(sample):
         stocking = _float(getattr(sample, 'stocking_count', 0))
         population_index = _float(getattr(sample, 'population_index', 0))
-        raw_abw = (
-            _float(getattr(sample, 'sample_weight_g', 0)) / int(getattr(sample, 'sample_count', 0))
-            if int(getattr(sample, 'sample_count', 0) or 0) > 0
-            else _float(getattr(sample, 'abw_g', 0))
-        )
-        sr_index = population_index / stocking * 100.0 if stocking > 0 else 0.0
-
-        cumulative_feed = _float(getattr(sample, 'cumulative_feed_kg', 0))
-        fcr = _float(getattr(sample, 'fcr', 0))
-        biomass_index = _float(getattr(sample, 'biomass_index_kg', 0))
-        biomass_fcr = cumulative_feed / fcr if cumulative_feed > 0 and fcr > 0 else biomass_index
-        population_fcr = biomass_fcr * 1000.0 / raw_abw if biomass_fcr > 0 and raw_abw > 0 else 0.0
-        sr_fcr = population_fcr / stocking * 100.0 if stocking > 0 else 0.0
+        population_fr = _float(getattr(sample, 'population', 0))
+        sr_index = population_index / stocking * 100.0 if stocking > 0 and population_index > 0 else 0.0
+        sr_fr = population_fr / stocking * 100.0 if stocking > 0 and population_fr > 0 else 0.0
 
         sample.dashboard_sr_index = sr_index
-        sample.dashboard_sr_fcr = sr_fcr
-        sample.dashboard_population_fcr = population_fcr
-        sample.dashboard_biomass_fcr = biomass_fcr
-        sample.dashboard_sr_index_valid = 0 <= sr_index <= 100
-        sample.dashboard_sr_fcr_valid = 0 <= sr_fcr <= 100
+        sample.dashboard_sr_fcr = sr_fr  # nama atribut dipertahankan untuk kompatibilitas template lama
+        sample.dashboard_population_fcr = population_fr
+        sample.dashboard_biomass_fcr = _float(getattr(sample, 'biomass_kg', 0))
+        sample.dashboard_sr_index_valid = bool(population_index > 0 and 0 < sr_index <= 100)
+        sample.dashboard_sr_fcr_valid = bool(population_fr > 0 and 0 < sr_fr <= 100)
         sample.dashboard_sr_index_warning = (
-            'Populasi Index melebihi tebar; periksa input.' if sr_index > 100
-            else 'Jumlah tebar belum tersedia.' if stocking <= 0 else ''
+            'Populasi Index belum diinput.' if population_index <= 0
+            else 'Populasi Index melebihi tebar; periksa input.' if sr_index > 100
+            else 'Estimasi berdasarkan Populasi Index, bukan SR aktual terukur.'
         )
         sample.dashboard_sr_fcr_warning = (
-            'Estimasi populasi dari FCR melebihi tebar; periksa pakan, FCR, ABW, dan tebar.' if sr_fcr > 100
-            else 'Jumlah tebar belum tersedia.' if stocking <= 0 else ''
+            'Estimasi populasi FR belum tersedia.' if population_fr <= 0
+            else 'Estimasi populasi FR melebihi tebar; periksa F/D, FR, dan tebar.' if sr_fr > 100
+            else 'Estimasi berdasarkan metode FR, bukan SR aktual terukur.'
         )
-        return sr_index, sr_fcr
+        return sr_index, sr_fr
 
-    # Gunakan nilai tersimpan bila tersedia. Untuk data lama/import yang belum
-    # menyimpan hasil turunan, hitung ulang FCR dan biomassa dari data dasar.
+    # Biomassa Index menjadi basis operasional. Tidak ada fallback diam-diam
+    # ke metode FR ketika Populasi Index kosong. FCR hanya berasal dari nilai
+    # interval yang tersimpan dan tervalidasi pada SamplingRecord.save().
     def effective_sampling_metrics(sample):
-        abw = _float(getattr(sample, 'abw_g', 0))
-
-        # Index adalah estimasi populasi/biomassa operasional utama; FR tetap
-        # ditampilkan terpisah sebagai estimasi berbasis pakan.
         biomass = _float(getattr(sample, 'biomass_index_kg', 0))
-        if biomass <= 0:
-            biomass = _float(getattr(sample, 'biomass_kg', 0))
-
-        population = _float(getattr(sample, 'population_index', 0))
-        if population <= 0:
-            population = _float(getattr(sample, 'population', 0))
-
-        # Fallback terakhir: estimasi populasi hidup dari tebar dan SR.
-        if population <= 0:
-            stocking = _float(getattr(sample, 'stocking_count', 0))
-            sr = _float(getattr(sample, 'sr_index_percent', 0))
-            if not (0 < sr <= 100):
-                fr_sr = _float(getattr(sample, 'estimated_sr', 0))
-                sr = fr_sr if 0 < fr_sr <= 100 else 0
-            if stocking > 0 and sr > 0:
-                population = stocking * sr / 100.0
-
-        if biomass <= 0 and population > 0 and abw > 0:
-            biomass = population * abw / 1000.0
-
         fcr = _float(getattr(sample, 'fcr', 0))
-        cumulative_feed = _float(getattr(sample, 'cumulative_feed_kg', 0))
-        biomass_index = _float(getattr(sample, 'biomass_index_kg', 0))
-        # FCR kanonik sesuai laporan sampling: Pakan Kumulatif / Biomassa Index.
-        if fcr <= 0 and cumulative_feed > 0 and biomass_index > 0:
-            fcr = cumulative_feed / biomass_index
-
-        # Atribut runtime untuk digunakan langsung di template dashboard.
         sample.dashboard_biomass_kg = biomass
         sample.dashboard_fcr = fcr
         calculate_sr_metrics(sample)
@@ -1114,7 +1071,7 @@ def production_dashboard(request):
             bucket['sr_index'].append(sr_index)
         if sr_fcr > 0:
             bucket['sr_fcr'].append(sr_fcr)
-        bucket['population'] += int(sample.population_index or sample.population or 0)
+        bucket['population'] += int(sample.population_index or 0)
 
     # Satu DOC hanya boleh memiliki satu titik aktual. Apabila terdapat
     # beberapa batch/tanggal pada DOC yang sama, gunakan batch paling baru.
@@ -1134,7 +1091,7 @@ def production_dashboard(request):
             'adg': round(sum(bucket['adg']) / len(bucket['adg']), 3) if bucket['adg'] else 0,
             'fcr': round(sum(bucket['fcr']) / len(bucket['fcr']), 2) if bucket['fcr'] else 0,
             # `sr` dipertahankan sebagai alias SR Index untuk kompatibilitas
-            # grafik lama, sedangkan SR FCR tersedia sebagai seri pembanding.
+            # grafik lama, sedangkan SR FR adalah estimasi populasi berbasis pakan.
             'sr': round(sum(bucket['sr_index']) / len(bucket['sr_index']), 2) if bucket['sr_index'] else 0,
             'sr_index': round(sum(bucket['sr_index']) / len(bucket['sr_index']), 2) if bucket['sr_index'] else 0,
             'sr_fcr': round(sum(bucket['sr_fcr']) / len(bucket['sr_fcr']), 2) if bucket['sr_fcr'] else 0,
@@ -1169,6 +1126,8 @@ def production_dashboard(request):
     ]
     avg_adg = sum(avg_adg_values) / len(avg_adg_values) if avg_adg_values else 0
     sr_pairs = [calculate_sr_metrics(x) for x in latest_samples]
+    sr_index_has_invalid = any(not getattr(x, 'dashboard_sr_index_valid', False) for x in latest_samples)
+    sr_fcr_has_invalid = any(not getattr(x, 'dashboard_sr_fcr_valid', False) for x in latest_samples)
     avg_sr_index_values = [index for index, _ in sr_pairs if index > 0]
     avg_sr_fcr_values = [fcr_sr for _, fcr_sr in sr_pairs if fcr_sr > 0]
     avg_sr_index = (
@@ -1181,7 +1140,7 @@ def production_dashboard(request):
     )
     # Alias lama diarahkan ke SR Index agar komponen lama tetap kompatibel.
     avg_sr = avg_sr_index
-    current_population = sum(int(x.population_index or x.population or 0) for x in latest_samples)
+    current_population = sum(int(x.population_index or 0) for x in latest_samples)
     # Size adalah jumlah ekor per kilogram. Gunakan ABW rata-rata sampling
     # terakhir per kolam agar konsisten dengan KPI ABW pada dashboard.
     current_size = (1000.0 / avg_abw) if avg_abw > 0 else 0
@@ -1230,7 +1189,7 @@ def production_dashboard(request):
                 else _float(sample.abw_g)
             )
             adg = safe_actual_adg(sample) or fallback_adg
-            population = int(sample.population_index or sample.population or 0)
+            population = int(sample.population_index or 0)
             remaining = max(projection_doc - int(sample.doc or 0), 0)
             if current_abw > 0 and population > 0:
                 projected_abw = current_abw + adg * remaining
@@ -1285,7 +1244,7 @@ def production_dashboard(request):
             continue
         elapsed_days = max((today - sample.date).days, 0) if sample.date else 0
         projected_today_abw = abw + (adg * elapsed_days if adg > 0 else 0)
-        population_weight = _float(sample.population_index or sample.population or 0)
+        population_weight = _float(sample.population_index or 0)
         if population_weight <= 0:
             population_weight = 1.0
         weighted_abw_sum += projected_today_abw * population_weight
@@ -1800,7 +1759,7 @@ def _sampling_rows(items):
         i.abw_last_g, i.abw_g, i.abw_target_g, i.target_size, i.size,
         i.adg_weekly_target, (i.adg_weekly if i.sampling_interval_days else '-'), i.adg_cumulative,
         i.estimated_sr, i.sr_index_percent,
-        i.biomass_kg, i.biomass_index_kg, i.fcr,
+        i.biomass_kg, i.biomass_index_kg, (i.fcr if i.fcr and i.fcr > 0 else '-'),
         i.population, i.population_index,
         i.cumulative_feed_kg, i.stocking_count, i.daily_feed_kg, i.fr_percent, i.index_score,
         i.harvest_estimation, i.notes
@@ -1854,17 +1813,12 @@ def sampling_records(request):
             if sample is not None:
                 latest_batch_samples.append(sample)
 
-    # Hitung FCR kartu dari batch sampling terakhir dengan rumus yang sama
-    # seperti Excel: FCR = Pakan Kumulatif / Biomassa Index.
-    latest_fcr_values = []
-    for sample in latest_batch_samples:
-        feed = Decimal(str(sample.cumulative_feed_kg or 0))
-        biomass_index = Decimal(str(sample.biomass_index_kg or 0))
-        if feed > 0 and biomass_index > 0:
-            latest_fcr_values.append(feed / biomass_index)
-        elif sample.fcr is not None and Decimal(str(sample.fcr or 0)) > 0:
-            # Fallback untuk record lama yang belum memiliki Biomassa Index.
-            latest_fcr_values.append(Decimal(str(sample.fcr)))
+    # FCR kartu memakai FCR interval tervalidasi dari model. Jangan hitung
+    # ulang pakan kumulatif / biomassa berdiri karena itu bukan FCR produksi.
+    latest_fcr_values = [
+        Decimal(str(sample.fcr)) for sample in latest_batch_samples
+        if Decimal(str(sample.fcr or 0)) > 0
+    ]
 
     avg_fcr = (
         sum(latest_fcr_values, Decimal('0')) / Decimal(len(latest_fcr_values))
@@ -1963,7 +1917,7 @@ def add_sampling_record(request):
 def export_sampling_excel(request):
     items = SamplingRecord.objects.select_related('pond').order_by('-date', 'pk')
     items, date_from, date_to, pond = _apply_common_filters(request, items)
-    headers = ['Tanggal','Kolam','DOC','SHRIMP Berat (gr)','SHRIMP Jumlah (ekor)','ABW Last','ABW Today','ABW Target','Target Size','Size','ADG Target','ADG Actual','ADG Accum','SR% FR','SR% Index','Biomassa FR','Biomassa Index','FCR','Populasi FR','Populasi Index','Pakan Kumulatif','Tebar','F/D','FR','Index','Estimasi Panen','Catatan']
+    headers = ['Tanggal','Kolam','DOC','SHRIMP Berat (gr)','SHRIMP Jumlah (ekor)','ABW Last','ABW Today','ABW Target','Target Size','Size','ADG Target','ADG Actual','ADG Accum','Rasio Populasi/Tebar FR Estimasi (%)','Rasio Populasi/Tebar Index Estimasi (%)','Biomassa FR Estimasi','Biomassa Index Estimasi','FCR Interval','Populasi FR Estimasi','Populasi Index Input','Pakan Kumulatif','Tebar','F/D','FR','Index','Proyeksi Target Size','Catatan']
     return export_excel('laporan_sampling', 'Laporan Sampling Pertumbuhan', f'Periode: {format_date_range(date_from, date_to)}', headers, _sampling_rows(items))
 
 
@@ -1972,7 +1926,7 @@ def export_sampling_excel(request):
 def export_sampling_pdf(request):
     items = SamplingRecord.objects.select_related('pond').order_by('-date', 'pk')
     items, date_from, date_to, pond = _apply_common_filters(request, items)
-    return export_pdf('laporan_sampling', 'Laporan Sampling Pertumbuhan', f'Periode: {format_date_range(date_from, date_to)}', ['Tanggal','Kolam','DOC','ABW','Size','ADG','SR FR','Biomassa','FCR','Estimasi'], [[r[0],r[1],r[2],r[6],r[9],r[11],r[13],r[15],r[17],r[25]] for r in _sampling_rows(items)])
+    return export_pdf('laporan_sampling', 'Laporan Sampling Pertumbuhan', f'Periode: {format_date_range(date_from, date_to)}', ['Tanggal','Kolam','DOC','ABW','Size','ADG Actual','SR FR Estimasi','Biomassa FR','FCR Interval','Proyeksi Target Size'], [[r[0],r[1],r[2],r[6],r[9],r[11],r[13],r[15],r[17],r[25]] for r in _sampling_rows(items)])
 
 
 def _siphon_rows(items):
@@ -2224,7 +2178,7 @@ def sampling_detail(request, pk):
             ('Estimasi SR', _detail_value(obj.estimated_sr, ' %')), ('Biomassa FR', _detail_value(obj.biomass_kg, ' kg')),
             ('Biomassa Index', _detail_value(obj.biomass_index_kg, ' kg')), ('CC FR', _detail_value(cc_fr, ' kg/m²')),
             ('CC Index', _detail_value(cc_index, ' kg/m²')), ('Luas Kolam', _detail_value(obj.pond.area_m2, ' m²')),
-            ('FCR', obj.fcr), ('Populasi', _detail_value(obj.population, ' ekor')),
+            ('FCR Interval', _detail_value(obj.fcr, ' (belum tersedia)' if not obj.fcr else '')), ('Populasi', _detail_value(obj.population, ' ekor')),
             ('Pakan Kumulatif', _detail_value(obj.cumulative_feed_kg, ' kg')), ('Estimasi Panen', obj.harvest_estimation or '-'),
             ('Catatan', obj.notes or '-'),
         ]},

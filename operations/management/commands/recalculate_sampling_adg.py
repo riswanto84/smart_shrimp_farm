@@ -1,4 +1,4 @@
-"""Hitung ulang ABW Last dan ADG per siklus/kolam tanpa mencampur siklus.
+"""Hitung ulang metrik sampling per siklus/kolam tanpa mencampur siklus.
 
 Pemakaian:
     python manage.py recalculate_sampling_adg --dry-run
@@ -15,7 +15,7 @@ from cultivation.models import CultivationCycle
 
 
 class Command(BaseCommand):
-    help = "Hitung ulang ABW Last dan ADG hanya dari histori siklus yang sama."
+    help = "Hitung ulang ADG, biomassa, estimasi populasi, FCR interval, dan proyeksi dari histori siklus yang sama."
 
     def add_arguments(self, parser):
         parser.add_argument("--cycle-id", type=int, dest="cycle_id")
@@ -87,5 +87,5 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(
             f"Berhasil menghitung ulang {len(rows)} record sampling. "
-            "ADG, SR, biomassa, FCR, dan estimasi target dihitung ulang per siklus/kolam."
+            "ADG, SR estimasi, biomassa, FCR interval, dan proyeksi dihitung ulang per siklus/kolam."
         ))

@@ -5,7 +5,7 @@
 - SR FR dan SR Index tetap menampilkan estimasi mentah; nilai >100% diberi peringatan, tidak disamarkan menjadi 100%.
 - Biomassa FR = F/D / FR × 100; Populasi FR = Biomassa FR × Size.
 - Biomassa Index = Populasi Index × ABW / 1000.
-- FCR kanonik mengikuti workbook yang digunakan: Pakan Kumulatif / Biomassa Index.
+- FCR interval menggunakan tambahan pakan dan pertambahan biomassa tervalidasi.
 - Estimasi panen dihitung sebagai estimasi tanggal mencapai target size pada Master Siklus, bukan pesan generik "mendekati panen parsial".
 - Tidak ada perubahan skema database / migration baru.
 

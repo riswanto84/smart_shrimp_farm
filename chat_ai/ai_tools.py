@@ -262,7 +262,7 @@ def get_production_summary(cycle_id=None, pond_id=None):
                         'adg': _dec(latest.adg_weekly), 'fcr': _dec(latest.fcr),
                         'sr_percent': _dec(latest.estimated_sr),
                         'biomass_kg': _dec(latest.biomass_index_kg or latest.biomass_kg),
-                        'population': latest.population_index or latest.population} if latest else None)}
+                        'population_index': latest.population_index, 'population_fr_estimate': latest.population} if latest else None)}
 
 
 def get_financial_summary(cycle_id=None, date_from=None, date_to=None):

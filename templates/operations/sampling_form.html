@@ -95,11 +95,11 @@
         <div class="result-box"><span>Target Size</span><b id="out_target_size">0.00</b><small>pcs/kg</small></div>
         <div class="result-box"><span>ADG Actual</span><b id="out_adg_actual">0.000</b><small>gr/day</small></div>
         <div class="result-box"><span>ADG Accum</span><b id="out_adg_accum">0.000</b><small>gr/day</small></div>
-        <div class="result-box"><span>SR FR</span><b id="out_sr_fr">0.00</b><small>%</small></div>
-        <div class="result-box"><span>SR Index</span><b id="out_sr_index">0.00</b><small>%</small></div>
+        <div class="result-box"><span>Rasio FR / Tebar (estimasi)</span><b id="out_sr_fr">0.00</b><small>%</small></div>
+        <div class="result-box"><span>Rasio Index / Tebar (estimasi)</span><b id="out_sr_index">0.00</b><small>%</small></div>
         <div class="result-box"><span>Biomassa FR</span><b id="out_biomass_fr">0.00</b><small>kg</small></div>
         <div class="result-box"><span>Biomassa Index</span><b id="out_biomass_index">0.00</b><small>kg</small></div>
-        <div class="result-box"><span>FCR</span><b id="out_fcr">0.000</b><small>ratio</small></div>
+        <div class="result-box"><span>FCR Interval</span><b id="out_fcr">-</b><small>perlu sampling pembanding</small></div>
         <div class="result-box"><span>Populasi FR</span><b id="out_population_fr">0</b><small>ekor</small></div>
         <div class="result-box"><span>Interval Sampling</span><b id="out_interval">0</b><small>hari</small></div>
       </div>
@@ -123,9 +123,9 @@
       <p><b>ADG Accum</b> = ABW Today / DOC.</p>
       <p><b>Biomassa FR</b> = F/D / FR × 100.</p>
       <p><b>Populasi FR</b> = Biomassa FR × Size.</p>
-      <p><b>SR FR</b> = Populasi FR / Tebar × 100.</p>
-      <p><b>Biomassa Index</b> = Populasi Index / Size.</p>
-      <p><b>FCR</b> = Pakan Kumulatif / Biomassa Index (mengikuti workbook sampling).</p>
+      <p><b>SR FR Estimasi</b> = Populasi FR / Tebar × 100; bukan SR aktual.</p>
+      <p><b>Biomassa Index</b> = Populasi Index × ABW / 1000. Populasi Index tidak diisi otomatis dari metode FR.</p>
+      <p><b>FCR interval</b> = tambahan pakan sejak sampling sebelumnya ÷ (pertambahan biomassa Index + hasil panen dalam interval). FCR belum tersedia pada sampling pertama atau jika data pembanding belum lengkap.</p>
       <div class="alert alert-info small mb-0"><b>Catatan:</b> ABW Last, F/D, Pakan Kumulatif, dan Tebar akan otomatis diisi dari data sebelumnya jika tersedia.</div>
     </aside>
   </div>
@@ -156,7 +156,6 @@
     const count = num('sample_count');
     const doc = num('doc');
     const adgTarget = num('adg_weekly_target');
-    const feedCum = num('cumulative_feed_kg');
     const stocking = num('stocking_count');
     const fd = num('daily_feed_kg');
     const fr = num('fr_percent');
@@ -175,7 +174,6 @@
     const srFR = stocking > 0 ? populationFR / stocking * 100 : 0;
     const biomassIndex = size > 0 ? popIndex / size : 0;
     const srIndex = stocking > 0 ? popIndex / stocking * 100 : 0;
-    const fcr = biomassIndex > 0 ? feedCum / biomassIndex : 0;
     set('out_abw_last', abwLast, 2);
     set('out_abw_today', abwToday, 2);
     set('out_abw_target', abwTarget, 2);
@@ -187,7 +185,7 @@
     set('out_sr_index', srIndex, 2);
     set('out_biomass_fr', biomassFR, 2);
     set('out_biomass_index', biomassIndex, 2);
-    set('out_fcr', fcr, 3);
+    document.getElementById('out_fcr').textContent = '-';
     setInt('out_population_fr', populationFR);
     setInt('out_interval', interval);
   }
