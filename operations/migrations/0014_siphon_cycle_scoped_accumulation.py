@@ -19,7 +19,7 @@ def remove_legacy_pond_date_unique_if_present(apps, schema_editor):
         columns = details.get("columns") or []
         if details.get("unique") and len(columns) == 2 and set(columns) == set(expected_columns):
             schema_editor.execute(
-                schema_editor._delete_constraint_sql(SiphonRecord, name)
+                schema_editor._delete_constraint_sql(schema_editor.sql_delete_constraint, SiphonRecord, name)
             )
 
 

@@ -269,6 +269,9 @@ class SamplingRecord(models.Model):
             pond=self.pond,
             date__lt=self.date,
             cycle_id=self.cycle_id,
+            # DOC harus lebih rendah. Ini mencegah record siklus lama yang
+            # keliru tertaut ke cycle_id aktif dipakai sebagai ABW Last.
+            doc__lt=self.doc,
         )
         prev = previous_qs.order_by('-date', '-pk').first()
         if prev:

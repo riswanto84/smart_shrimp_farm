@@ -90,6 +90,29 @@ class SamplingCycleIsolationTest(TestCase):
         self.assertEqual(current.adg_weekly, 0.043)
 
 
+    def test_ignores_higher_doc_record_even_if_mislabeled_with_active_cycle(self):
+        # Simulasikan data Siklus 8 yang salah tertaut ke Siklus 9:
+        # tanggalnya lebih lama, tetapi DOC-nya jauh lebih tinggi.
+        from operations.models import SamplingRecord
+        SamplingRecord.objects.create(
+            cycle=self.cycle9, pond=self.pond, date=date(2026, 12, 1),
+            doc=120, sample_weight_g=Decimal('29.89'), sample_count=1,
+        )
+        current = SamplingRecord.objects.create(
+            cycle=self.cycle9,
+            pond=self.pond,
+            date=date(2026, 12, 15),
+            doc=30,
+            sample_weight_g=Decimal('29.00'),
+            sample_count=16,
+        )
+        current.refresh_from_db()
+        # DOC record sebelumnya sama dengan DOC sekarang, jadi tidak valid
+        # sebagai pertumbuhan sebelumnya.
+        self.assertEqual(current.abw_last_g, Decimal('0'))
+        self.assertEqual(current.adg_weekly, Decimal('0'))
+
+
 class SamplingAdgRecalculationCommandTest(TestCase):
     def setUp(self):
         from cultivation.models import CultivationCycle
@@ -133,3 +156,30 @@ class SamplingAdgRecalculationCommandTest(TestCase):
         self.assertEqual(second.abw_last_g, Decimal('1.50'))
         self.assertEqual(second.adg_weekly, Decimal('0.043'))
         self.assertEqual(old.abw_g, Decimal('29.89'))
+
+
+    def test_recalculation_resets_when_doc_drops_inside_same_cycle(self):
+        from django.core.management import call_command
+        from operations.models import SamplingRecord
+
+        # Record DOC 120 salah tertaut ke Siklus 9, lalu Siklus 9 dimulai DOC 30.
+        contaminated = SamplingRecord.objects.create(
+            cycle=self.cycle9, pond=self.pond, date=date(2026, 12, 1),
+            doc=120, sample_weight_g=Decimal('29.89'), sample_count=1,
+        )
+        current = SamplingRecord.objects.create(
+            cycle=self.cycle9, pond=self.pond, date=date(2026, 12, 15),
+            doc=30, sample_weight_g=Decimal('29.00'), sample_count=16,
+        )
+        SamplingRecord.objects.filter(pk=current.pk).update(
+            abw_last_g=Decimal('29.89'), adg_weekly=Decimal('-4.011')
+        )
+
+        call_command('recalculate_sampling_adg', cycle_id=self.cycle9.pk)
+
+        current.refresh_from_db()
+        contaminated.refresh_from_db()
+        self.assertEqual(current.abw_last_g, Decimal('0'))
+        self.assertEqual(current.adg_weekly, Decimal('0'))
+        # Histori lama tidak dihapus atau diubah nilai ABW-nya.
+        self.assertEqual(contaminated.abw_g, Decimal('29.89'))

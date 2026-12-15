@@ -2577,6 +2577,10 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     cycle=cycle,
                     pond_id=d['pond_id'],
                     date__lt=d['date'],
+                    # Siklus baru dapat memiliki record lama yang salah
+                    # tertaut ke cycle aktif. DOC yang lebih tinggi bukan
+                    # histori pertumbuhan yang valid untuk DOC sekarang.
+                    doc__lt=d['doc'],
                 ).order_by('-date', '-pk').first()
 
                 # ABW Today diutamakan dari nilai hasil hitung parser. Jika
