@@ -183,3 +183,92 @@ class SamplingAdgRecalculationCommandTest(TestCase):
         self.assertEqual(current.adg_weekly, Decimal('0'))
         # Histori lama tidak dihapus atau diubah nilai ABW-nya.
         self.assertEqual(contaminated.abw_g, Decimal('29.89'))
+
+
+class SamplingMetricsConsistencyTest(TestCase):
+    """Rumus sampling harus konsisten dengan workbook dan memberi flag anomali."""
+
+    def setUp(self):
+        from cultivation.models import CultivationCycle
+        self.pond = Pond.objects.create(code='K-METRIC', name='Kolam Uji Metrik')
+        self.cycle = CultivationCycle.objects.create(
+            name='Siklus Metrik', start_date=date(2026, 12, 1), status='active',
+            target_size=30, target_adg=Decimal('0.25'), target_doc=120,
+        )
+
+    def test_sampling_derived_metrics_match_wide_excel_report(self):
+        from operations.models import SamplingRecord
+        sample = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal('29.00'), sample_count=16,
+            cumulative_feed_kg=Decimal('375'), stocking_count=200000,
+            daily_feed_kg=Decimal('28'), fr_percent=Decimal('6.78'),
+            population_index=200000, index_score=Decimal('0.48'),
+        )
+        sample.refresh_from_db()
+        self.assertEqual(sample.abw_g, Decimal('1.81'))
+        self.assertEqual(sample.size, Decimal('551.72'))
+        self.assertEqual(sample.biomass_kg, Decimal('412.98'))
+        self.assertEqual(sample.population, 227851)
+        self.assertEqual(sample.estimated_sr, Decimal('113.93'))
+        self.assertEqual(sample.biomass_index_kg, Decimal('362.50'))
+        self.assertEqual(sample.sr_index_percent, Decimal('100.00'))
+        self.assertEqual(sample.fcr, Decimal('1.034'))
+        self.assertFalse(sample.sr_fr_is_valid)
+        self.assertTrue(sample.sr_index_is_valid)
+        self.assertIn('melebihi jumlah tebar', sample.sr_fr_warning)
+        sample.population_index = 250000
+        sample.save()
+        sample.refresh_from_db()
+        self.assertFalse(sample.sr_index_is_valid)
+        self.assertIn('melebihi jumlah tebar', sample.sr_index_warning)
+        self.assertIn('Size 30/kg diproyeksikan', sample.harvest_estimation)
+        self.assertNotIn('panen parsial', sample.harvest_estimation.lower())
+
+    def test_adg_uses_actual_interval_days_not_fixed_seven_days(self):
+        from operations.models import SamplingRecord
+        SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 1), doc=16,
+            sample_weight_g=Decimal('24'), sample_count=16,
+        )
+        current = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal('33.6'), sample_count=16,
+        )
+        current.refresh_from_db()
+        self.assertEqual(current.abw_last_g, Decimal('1.50'))
+        self.assertEqual(current.sampling_interval_days, 14)
+        self.assertEqual(current.adg_weekly, Decimal('0.043'))
+
+    def test_first_sampling_has_no_actual_adg_and_uses_cycle_target_for_projection(self):
+        from operations.models import SamplingRecord
+        sample = SamplingRecord.objects.create(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal('29'), sample_count=16,
+        )
+        sample.refresh_from_db()
+        self.assertEqual(sample.abw_last_g, Decimal('0'))
+        self.assertEqual(sample.adg_weekly, Decimal('0'))
+        self.assertGreater(sample.adg_cumulative, Decimal('0'))
+        self.assertIn('target ADG siklus', sample.harvest_estimation)
+
+    def test_imported_derived_values_are_recalculated_from_base_inputs(self):
+        from operations.models import SamplingRecord
+        sample = SamplingRecord(
+            cycle=self.cycle, pond=self.pond, date=date(2026, 12, 15), doc=30,
+            sample_weight_g=Decimal('29'), sample_count=16,
+            cumulative_feed_kg=Decimal('375'), stocking_count=200000,
+            daily_feed_kg=Decimal('28'), fr_percent=Decimal('6.78'),
+            population_index=200000,
+            estimated_sr=Decimal('5'), biomass_kg=Decimal('1'),
+            biomass_index_kg=Decimal('1'), fcr=Decimal('99'), population=100,
+            harvest_estimation='Sudah mendekati target panen parsial.',
+        )
+        sample._preserve_imported_metrics = True
+        sample.save()
+        sample.refresh_from_db()
+        self.assertEqual(sample.estimated_sr, Decimal('113.93'))
+        self.assertEqual(sample.biomass_kg, Decimal('412.98'))
+        self.assertEqual(sample.biomass_index_kg, Decimal('362.50'))
+        self.assertEqual(sample.fcr, Decimal('1.034'))
+        self.assertNotIn('mendekati target panen parsial', sample.harvest_estimation.lower())

@@ -25,9 +25,9 @@
     <div class="metric"><div class="icon"><i class="fa-solid fa-chart-line"></i></div><span>Estimasi DOC {{ target_doc }}</span><strong>{% if doc120_projection_ton %}{{ doc120_projection_ton|angka2 }} ton{% else %}-{% endif %}</strong><small>Proyeksi berdasarkan data sampling</small></div>
     <div class="metric"><div class="icon"><i class="fa-solid fa-fish-fins"></i></div><span>Prediksi Size DOC {{ target_doc }}</span><strong>{% if projected_size_doc %}{{ projected_size_doc|floatformat:0 }}/kg{% else %}-{% endif %}</strong><small>{% if projected_abw_doc %}ABW ±{{ projected_abw_doc|floatformat:2 }} g{% else %}Belum cukup data{% endif %}</small></div>
     <div class="metric"><div class="icon"><i class="fa-solid fa-calendar-check"></i></div><span>Estimasi Size {{ target_size|floatformat:0 }}</span><strong>{% if estimated_size30_date %}{{ estimated_size30_date|date:"d M Y" }}{% else %}-{% endif %}</strong><small>{% if estimated_size30_date %}± {{ estimated_size30_days|angka0 }} hari dari hari ini{% if size_target_after_target_doc %} · melewati target DOC {{ target_doc }}{% endif %}{% else %}Belum cukup data ADG{% endif %}</small></div>
-    <div class="metric"><div class="icon"><i class="fa-solid fa-scale-balanced"></i></div><span>FCR Saat Ini</span><strong>{{ avg_fcr|floatformat:2 }}</strong><small>Rata-rata sampling terakhir</small></div>
-    <div class="metric"><div class="icon"><i class="fa-solid fa-chart-pie"></i></div><span>SR Index</span><strong>{{ avg_sr_index|floatformat:2 }}%</strong><small>Populasi Index ÷ jumlah tebar</small></div>
-    <div class="metric"><div class="icon"><i class="fa-solid fa-bowl-food"></i></div><span>SR FCR</span><strong>{% if avg_sr_fcr %}{{ avg_sr_fcr|floatformat:2 }}%{% else %}-{% endif %}</strong><small>Estimasi dari pakan kumulatif, FCR, dan ABW</small></div>
+    <div class="metric"><div class="icon"><i class="fa-solid fa-scale-balanced"></i></div><span>FCR Saat Ini</span><strong>{{ avg_fcr|floatformat:2 }}</strong><small>Rata-rata sampling terakhir · Pakan Kumulatif ÷ Biomassa Index</small></div>
+    <div class="metric"><div class="icon"><i class="fa-solid fa-chart-pie"></i></div><span>SR Index*</span><strong>{{ avg_sr_index|floatformat:2 }}%{% if sr_index_has_invalid %} ⚠{% endif %}</strong><small>{% if sr_index_has_invalid %}Ada kolam dengan estimasi di atas 100%; periksa data Index/Tebar.{% else %}Populasi Index ÷ jumlah tebar{% endif %}</small></div>
+    <div class="metric"><div class="icon"><i class="fa-solid fa-bowl-food"></i></div><span>SR FCR*</span><strong>{% if avg_sr_fcr %}{{ avg_sr_fcr|floatformat:2 }}%{% else %}-{% endif %}{% if sr_fcr_has_invalid %} ⚠{% endif %}</strong><small>{% if sr_fcr_has_invalid %}Ada kolam dengan estimasi di atas 100%; periksa pakan, FCR, ABW, dan tebar.{% else %}Estimasi dari pakan kumulatif, FCR, dan ABW{% endif %}</small></div>
     <div class="metric"><div class="icon"><i class="fa-solid fa-crosshairs"></i></div><span>Target Size Siklus</span><strong>{{ target_size|floatformat:0 }}/kg</strong><small>ABW target ±{{ target_abw_grams|floatformat:2 }} g/ekor</small></div>
   </div>
 
@@ -74,11 +74,11 @@
 
   <div class="mini-grid">
     <div class="mini-card"><b>ABW Rata-rata</b><strong>{{ avg_abw|floatformat:2 }} g</strong><small>Sampling terakhir per kolam</small></div>
-    <div class="mini-card"><b>ADG Actual</b><strong>{{ avg_adg|floatformat:3 }} g/hari</strong><small>Rata-rata pertumbuhan mingguan</small></div>
-    <div class="mini-card"><b>FCR</b><strong>{{ avg_fcr|floatformat:2 }}</strong><small>Efisiensi pakan terkini</small></div>
-    <div class="mini-card"><b>SR Index</b><strong>{{ avg_sr_index|floatformat:2 }}%</strong><small>Populasi Index ÷ tebar</small></div>
-    <div class="mini-card"><b>SR FCR</b><strong>{% if avg_sr_fcr %}{{ avg_sr_fcr|floatformat:2 }}%{% else %}-{% endif %}</strong><small>Dari biomassa berbasis FCR</small></div>
-    <div class="mini-card"><b>Populasi Hidup</b><strong>{{ current_population|angka0 }}</strong><small>Ekor dari sampling terbaru</small></div>
+    <div class="mini-card"><b>ADG Actual</b><strong>{% if avg_adg %}{{ avg_adg|floatformat:3 }} g/hari{% else %}-{% endif %}</strong><small>{% if avg_adg %}Rata-rata antar-sampling{% else %}Belum ada sampling pembanding{% endif %}</small></div>
+    <div class="mini-card"><b>FCR</b><strong>{{ avg_fcr|floatformat:2 }}</strong><small>Efisiensi pakan · Pakan Kumulatif ÷ Biomassa Index</small></div>
+    <div class="mini-card"><b>SR Index*</b><strong>{{ avg_sr_index|floatformat:2 }}%{% if sr_index_has_invalid %} ⚠{% endif %}</strong><small>Estimasi; cek kolam bertanda ⚠</small></div>
+    <div class="mini-card"><b>SR FCR*</b><strong>{% if avg_sr_fcr %}{{ avg_sr_fcr|floatformat:2 }}%{% else %}-{% endif %}{% if sr_fcr_has_invalid %} ⚠{% endif %}</strong><small>Estimasi; cek kolam bertanda ⚠</small></div>
+    <div class="mini-card"><b>Populasi Index</b><strong>{{ current_population|angka0 }}</strong><small>Estimasi operasional dari metode Index; FR ditampilkan terpisah</small></div>
   </div>
 
   <section class="panel-v2" style="margin-top:16px">
@@ -112,7 +112,7 @@
             <tr>
               <th>Kolam</th><th>DOC</th><th>Status Panen</th><th>Hasil Panen</th>
               <th>Biomassa FR</th><th>Biomassa Index</th><th>CC FR</th><th>CC Index</th>
-              <th>ABW</th><th>Size</th><th>ADG</th><th>FCR</th><th>SR Index</th><th>SR FCR</th>
+              <th>ABW</th><th>Size</th><th>ADG</th><th>FCR</th><th>SR Index*</th><th>SR FCR*</th>
             </tr>
           </thead>
           <tbody>
@@ -135,10 +135,18 @@
               <td>{% if row.sample %}<b>{{ row.cc_index|floatformat:2 }} kg/m²</b>{% else %}-{% endif %}</td>
               <td>{% if row.sample %}{{ row.sample.abw_g|floatformat:2 }} g{% else %}-{% endif %}</td>
               <td>{% if row.sample and row.sample.abw_g %}{% widthratio 1000 row.sample.abw_g 1 %}/kg{% else %}-{% endif %}</td>
-              <td>{% if row.sample %}{{ row.sample.adg_weekly|floatformat:3 }}{% else %}-{% endif %}</td>
+              <td>{% if row.sample and row.sample.sampling_interval_days %}{{ row.sample.adg_weekly|floatformat:3 }}{% else %}-{% endif %}</td>
               <td>{% if row.sample %}{{ row.sample.dashboard_fcr|floatformat:2 }}{% else %}-{% endif %}</td>
-              <td>{% if row.sample %}{{ row.sample.dashboard_sr_index|floatformat:2 }}%{% else %}-{% endif %}</td>
-              <td>{% if row.sample and row.sample.dashboard_sr_fcr %}{{ row.sample.dashboard_sr_fcr|floatformat:2 }}%{% else %}-{% endif %}</td>
+              <td>
+                {% if row.sample %}
+                  {% if row.sample.dashboard_sr_index_valid %}{{ row.sample.dashboard_sr_index|floatformat:2 }}%{% else %}<span class="text-warning" title="{{ row.sample.dashboard_sr_index_warning }}">{{ row.sample.dashboard_sr_index|floatformat:2 }}% ⚠</span>{% endif %}
+                {% else %}-{% endif %}
+              </td>
+              <td>
+                {% if row.sample and row.sample.dashboard_sr_fcr %}
+                  {% if row.sample.dashboard_sr_fcr_valid %}{{ row.sample.dashboard_sr_fcr|floatformat:2 }}%{% else %}<span class="text-warning" title="{{ row.sample.dashboard_sr_fcr_warning }}">{{ row.sample.dashboard_sr_fcr|floatformat:2 }}% ⚠</span>{% endif %}
+                {% else %}-{% endif %}
+              </td>
             </tr>
           {% empty %}
             <tr><td colspan="14" class="text-center text-muted">Belum ada data kolam.</td></tr>
@@ -146,6 +154,7 @@
           </tbody>
         </table>
       </div>
+      <p class="small text-muted mt-2 mb-0">* SR Index dan SR FCR merupakan estimasi. Nilai di atas 100% ditandai ⚠ dan perlu verifikasi; jangan ditafsirkan sebagai SR biologis aktual.</p>
     </section>
   </div>
 </div>

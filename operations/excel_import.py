@@ -236,12 +236,12 @@ def parse_sampling(path):
             return ws.cell(r, c).value if c else None
 
         # ADG Actual tidak dipercaya sebagai angka bebas dari Excel.
-        # Hitung ulang secara konsisten dari ABW Today dan ABW Last / 7.
-        abw_last = _decimal(value('abw_last_g'), Decimal('0'))
+        # ABW Last dan ADG tidak boleh dipercaya dari workbook karena parser
+        # belum mengetahui siklus aktif. Keduanya dihitung ulang saat konfirmasi
+        # import berdasarkan histori database siklus + kolam yang dipilih.
+        abw_last = Decimal('0')
         abw_today = _decimal(value('abw_g'), Decimal('0'))
-        adg_actual = (
-            (abw_today - abw_last) / Decimal('7')
-        ).quantize(Decimal('0.001')) if abw_last and abw_today else Decimal('0')
+        adg_actual = Decimal('0')
 
         data = {
             'pond_id': pond.id if pond else None,

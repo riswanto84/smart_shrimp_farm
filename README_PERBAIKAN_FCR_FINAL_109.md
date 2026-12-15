@@ -1,18 +1,7 @@
-# Perbaikan Final Rata-rata FCR
+# Standar FCR Sampling
 
-Kartu **Rata-rata FCR** pada menu Data Sampling sekarang dihitung dari batch/tanggal sampling terakhir dengan rumus per kolam:
+FCR pada laporan sampling yang dipakai saat ini mengikuti workbook sumber:
 
-`FCR = Pakan Kumulatif / Biomassa FR`
+`FCR = Pakan Kumulatif / Biomassa Index`
 
-Kemudian seluruh FCR kolam pada batch terakhir dirata-ratakan. Dengan data 12/07/2026:
-
-- 1,05
-- 1,10
-- 1,06
-- 1,13
-- 1,13
-- 1,04
-
-Rata-rata = 1,085, ditampilkan menjadi **1,09**.
-
-Perubahan ini tidak mengubah struktur database dan tidak memerlukan migrasi.
+Biomassa Index = Populasi Index × ABW presisi / 1000. Rumus ini dipakai konsisten pada model SamplingRecord, import, kartu Data Sampling, dan Dashboard. Biomassa FR tetap menjadi estimasi terpisah berbasis F/D dan FR.

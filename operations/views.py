@@ -439,7 +439,8 @@ def growth_prediction_dashboard(request):
             adg = sum(slopes) / len(slopes)
         elif records:
             latest = records[-1]
-            adg = _float(latest.adg_weekly) or _float(latest.adg_cumulative) or target_adg
+            latest_actual = _float(latest.adg_weekly)
+            adg = latest_actual if 0 < latest_actual <= 0.60 else target_adg
         else:
             adg = target_adg
         return max(0.03, min(adg, 0.60))
@@ -484,10 +485,13 @@ def growth_prediction_dashboard(request):
         latest_abw = _float(latest.abw_g)
         latest_size = 1000.0 / latest_abw if latest_abw > 0 else 0
         adg = estimate_adg(records)
-        population = int(latest.population or latest.population_index or 0)
+        population = int(latest.population_index or latest.population or 0)
         if population <= 0:
             stocking = int(latest.stocking_count or getattr(pond, 'capacity_seed', 0) or 0)
-            sr = _float(latest.estimated_sr) or _float(latest.sr_index_percent) or _float(getattr(selected_cycle, 'target_sr_percent', 85) or 85)
+            sr = _float(latest.sr_index_percent)
+            if not (0 < sr <= 100):
+                fr_sr = _float(latest.estimated_sr)
+                sr = fr_sr if 0 < fr_sr <= 100 else _float(getattr(selected_cycle, 'target_sr_percent', 85) or 85)
             population = round(stocking * sr / 100.0) if stocking and sr else 0
 
         if is_completed:
@@ -495,11 +499,11 @@ def growth_prediction_dashboard(request):
             for sample in records:
                 abw = _float(sample.abw_g)
                 size = 1000.0 / abw if abw > 0 else 0
-                biomass = _float(sample.biomass_kg) or _float(sample.biomass_index_kg)
+                biomass = _float(sample.biomass_index_kg) or _float(sample.biomass_kg)
                 actual.append({'doc': int(sample.doc or 0), 'date': sample.date.strftime('%d %b %Y'),
                     'abw': round(abw, 2), 'size': round(size, 1),
                     'biomass_ton': round(biomass / 1000.0, 3),
-                    'adg': round(_float(sample.adg_weekly) or _float(sample.adg_cumulative), 3),
+                    'adg': round(_float(sample.adg_weekly), 3),
                     'fcr': round(_float(sample.fcr), 3)})
                 all_chart_rows.setdefault(int(sample.doc or 0), {'doc': int(sample.doc or 0)})[f'p{pond.id}'] = round(size, 1)
             pond_payloads.append({
@@ -507,7 +511,7 @@ def growth_prediction_dashboard(request):
                 'latest_doc': latest_doc, 'latest_abw': round(latest_abw, 2),
                 'latest_size': round(latest_size, 1), 'adg': round(adg, 3),
                 'fcr': round(_float(latest.fcr), 3), 'population': 0,
-                'population_at_latest_sampling': int(latest.population or latest.population_index or 0),
+                'population_at_latest_sampling': int(latest.population_index or latest.population or 0),
                 'population_before_partial': 0, 'partial_harvest_kg_after_sampling': 0,
                 'partial_harvest_population_after_sampling': 0,
                 'mortality_population_after_sampling': 0, 'projected_size': latest_size,
@@ -560,9 +564,9 @@ def growth_prediction_dashboard(request):
         for sample in records:
             abw = _float(sample.abw_g)
             size = 1000.0 / abw if abw > 0 else 0
-            biomass = _float(sample.biomass_kg) or _float(sample.biomass_index_kg)
+            biomass = _float(sample.biomass_index_kg) or _float(sample.biomass_kg)
             if biomass <= 0:
-                pop = int(sample.population or sample.population_index or 0)
+                pop = int(sample.population_index or sample.population or 0)
                 biomass = pop * abw / 1000.0 if pop and abw else 0
             sample_population = int(sample.population_index or sample.population or 0)
             sample_sr_index = _float(sample.sr_index_percent)
@@ -574,7 +578,7 @@ def growth_prediction_dashboard(request):
                 'abw': round(abw, 2),
                 'size': round(size, 1),
                 'biomass_ton': round(biomass / 1000.0, 3),
-                'adg': round(_float(sample.adg_weekly) or _float(sample.adg_cumulative), 3),
+                'adg': round(_float(sample.adg_weekly), 3),
                 'fcr': round(_float(sample.fcr), 3),
                 'population': sample_population,
                 'sr_index': round(sample_sr_index, 2),
@@ -820,26 +824,35 @@ def production_dashboard(request):
     # SR FCR   = ((Pakan Kumulatif / FCR) x 1000 / ABW) / Tebar x 100
     def calculate_sr_metrics(sample):
         stocking = _float(getattr(sample, 'stocking_count', 0))
-        abw = _float(getattr(sample, 'abw_g', 0))
         population_index = _float(getattr(sample, 'population_index', 0))
-        sr_index = _float(getattr(sample, 'sr_index_percent', 0))
-        if sr_index <= 0 and stocking > 0 and population_index > 0:
-            sr_index = population_index / stocking * 100.0
+        raw_abw = (
+            _float(getattr(sample, 'sample_weight_g', 0)) / int(getattr(sample, 'sample_count', 0))
+            if int(getattr(sample, 'sample_count', 0) or 0) > 0
+            else _float(getattr(sample, 'abw_g', 0))
+        )
+        sr_index = population_index / stocking * 100.0 if stocking > 0 else 0.0
 
         cumulative_feed = _float(getattr(sample, 'cumulative_feed_kg', 0))
         fcr = _float(getattr(sample, 'fcr', 0))
-        sr_fcr = 0.0
-        population_fcr = 0.0
-        biomass_fcr = 0.0
-        if stocking > 0 and abw > 0 and cumulative_feed > 0 and fcr > 0:
-            biomass_fcr = cumulative_feed / fcr
-            population_fcr = biomass_fcr * 1000.0 / abw
-            sr_fcr = population_fcr / stocking * 100.0
+        biomass_index = _float(getattr(sample, 'biomass_index_kg', 0))
+        biomass_fcr = cumulative_feed / fcr if cumulative_feed > 0 and fcr > 0 else biomass_index
+        population_fcr = biomass_fcr * 1000.0 / raw_abw if biomass_fcr > 0 and raw_abw > 0 else 0.0
+        sr_fcr = population_fcr / stocking * 100.0 if stocking > 0 else 0.0
 
         sample.dashboard_sr_index = sr_index
         sample.dashboard_sr_fcr = sr_fcr
         sample.dashboard_population_fcr = population_fcr
         sample.dashboard_biomass_fcr = biomass_fcr
+        sample.dashboard_sr_index_valid = 0 <= sr_index <= 100
+        sample.dashboard_sr_fcr_valid = 0 <= sr_fcr <= 100
+        sample.dashboard_sr_index_warning = (
+            'Populasi Index melebihi tebar; periksa input.' if sr_index > 100
+            else 'Jumlah tebar belum tersedia.' if stocking <= 0 else ''
+        )
+        sample.dashboard_sr_fcr_warning = (
+            'Estimasi populasi dari FCR melebihi tebar; periksa pakan, FCR, ABW, dan tebar.' if sr_fcr > 100
+            else 'Jumlah tebar belum tersedia.' if stocking <= 0 else ''
+        )
         return sr_index, sr_fcr
 
     # Gunakan nilai tersimpan bila tersedia. Untuk data lama/import yang belum
@@ -847,18 +860,23 @@ def production_dashboard(request):
     def effective_sampling_metrics(sample):
         abw = _float(getattr(sample, 'abw_g', 0))
 
-        biomass = _float(getattr(sample, 'biomass_kg', 0))
+        # Index adalah estimasi populasi/biomassa operasional utama; FR tetap
+        # ditampilkan terpisah sebagai estimasi berbasis pakan.
+        biomass = _float(getattr(sample, 'biomass_index_kg', 0))
         if biomass <= 0:
-            biomass = _float(getattr(sample, 'biomass_index_kg', 0))
+            biomass = _float(getattr(sample, 'biomass_kg', 0))
 
-        population = _float(getattr(sample, 'population', 0))
+        population = _float(getattr(sample, 'population_index', 0))
         if population <= 0:
-            population = _float(getattr(sample, 'population_index', 0))
+            population = _float(getattr(sample, 'population', 0))
 
         # Fallback terakhir: estimasi populasi hidup dari tebar dan SR.
         if population <= 0:
             stocking = _float(getattr(sample, 'stocking_count', 0))
-            sr = _float(getattr(sample, 'estimated_sr', 0)) or _float(getattr(sample, 'sr_index_percent', 0))
+            sr = _float(getattr(sample, 'sr_index_percent', 0))
+            if not (0 < sr <= 100):
+                fr_sr = _float(getattr(sample, 'estimated_sr', 0))
+                sr = fr_sr if 0 < fr_sr <= 100 else 0
             if stocking > 0 and sr > 0:
                 population = stocking * sr / 100.0
 
@@ -867,8 +885,10 @@ def production_dashboard(request):
 
         fcr = _float(getattr(sample, 'fcr', 0))
         cumulative_feed = _float(getattr(sample, 'cumulative_feed_kg', 0))
-        if fcr <= 0 and cumulative_feed > 0 and biomass > 0:
-            fcr = cumulative_feed / biomass
+        biomass_index = _float(getattr(sample, 'biomass_index_kg', 0))
+        # FCR kanonik sesuai laporan sampling: Pakan Kumulatif / Biomassa Index.
+        if fcr <= 0 and cumulative_feed > 0 and biomass_index > 0:
+            fcr = cumulative_feed / biomass_index
 
         # Atribut runtime untuk digunakan langsung di template dashboard.
         sample.dashboard_biomass_kg = biomass
@@ -1085,7 +1105,7 @@ def production_dashboard(request):
         bucket['biomass_kg'] += max(biomass, 0.0)
         if _float(sample.abw_g) > 0:
             bucket['abw'].append(_float(sample.abw_g))
-        if _float(sample.adg_weekly) > 0:
+        if int(getattr(sample, 'sampling_interval_days', 0) or 0) > 0:
             bucket['adg'].append(_float(sample.adg_weekly))
         if fcr > 0:
             bucket['fcr'].append(fcr)
@@ -1094,7 +1114,7 @@ def production_dashboard(request):
             bucket['sr_index'].append(sr_index)
         if sr_fcr > 0:
             bucket['sr_fcr'].append(sr_fcr)
-        bucket['population'] += int(sample.population or sample.population_index or 0)
+        bucket['population'] += int(sample.population_index or sample.population or 0)
 
     # Satu DOC hanya boleh memiliki satu titik aktual. Apabila terdapat
     # beberapa batch/tanggal pada DOC yang sama, gunakan batch paling baru.
@@ -1123,9 +1143,9 @@ def production_dashboard(request):
         }
     biomass_history = [history_by_doc[doc] for doc in sorted(history_by_doc)]
 
-    # ADG untuk dashboard dihitung ulang dari rumus baku agar nilai impor lama
-    # yang keliru (misalnya selisih ABW tanpa dibagi 7) tidak membuat proyeksi
-    # biomassa melonjak tidak realistis.
+    # ADG untuk proyeksi dihitung dari selisih ABW dibagi interval hari aktual.
+    # Sampling pertama tidak mempunyai ADG aktual; proyeksi memakai target ADG
+    # siklus sebagai asumsi, bukan ADG kumulatif ABW/DOC.
     def safe_actual_adg(sample):
         current_abw = (
             _float(sample.sample_weight_g) / int(sample.sample_count)
@@ -1133,15 +1153,20 @@ def production_dashboard(request):
             else _float(sample.abw_g)
         )
         last_abw = _float(sample.abw_last_g)
-        calculated = (current_abw - last_abw) / 7.0 if current_abw > 0 and last_abw > 0 else 0
-        stored = _float(sample.adg_weekly)
-        adg = calculated if calculated > 0 else stored
-        # Rentang pengaman operasional. Nilai di luar rentang ini biasanya
-        # menunjukkan data lama/import yang salah, bukan pertumbuhan biologis.
-        return adg if 0 < adg <= 0.50 else 0
+        interval = int(getattr(sample, 'sampling_interval_days', 0) or 0)
+        if current_abw <= 0 or last_abw <= 0 or interval <= 0:
+            return 0
+        calculated = (current_abw - last_abw) / float(interval)
+        # Batasi hanya untuk proyeksi; angka aktual pada record tetap disimpan
+        # apa adanya agar penurunan ABW tidak disamarkan.
+        return calculated if 0 < calculated <= 0.50 else 0
 
-    avg_adg_values = [safe_actual_adg(x) for x in latest_samples]
-    avg_adg_values = [x for x in avg_adg_values if x > 0]
+    # KPI ADG menampilkan rata-rata aktual, termasuk nilai negatif bila
+    # terukur. Fungsi safe_actual_adg terpisah hanya dipakai untuk proyeksi.
+    avg_adg_values = [
+        _float(x.adg_weekly) for x in latest_samples
+        if int(getattr(x, 'sampling_interval_days', 0) or 0) > 0
+    ]
     avg_adg = sum(avg_adg_values) / len(avg_adg_values) if avg_adg_values else 0
     sr_pairs = [calculate_sr_metrics(x) for x in latest_samples]
     avg_sr_index_values = [index for index, _ in sr_pairs if index > 0]
@@ -1205,7 +1230,7 @@ def production_dashboard(request):
                 else _float(sample.abw_g)
             )
             adg = safe_actual_adg(sample) or fallback_adg
-            population = int(sample.population or sample.population_index or 0)
+            population = int(sample.population_index or sample.population or 0)
             remaining = max(projection_doc - int(sample.doc or 0), 0)
             if current_abw > 0 and population > 0:
                 projected_abw = current_abw + adg * remaining
@@ -1391,6 +1416,8 @@ def production_dashboard(request):
         'avg_sr': avg_sr,
         'avg_sr_index': avg_sr_index,
         'avg_sr_fcr': avg_sr_fcr,
+        'sr_index_has_invalid': sr_index_has_invalid,
+        'sr_fcr_has_invalid': sr_fcr_has_invalid,
         'current_population': current_population,
         'current_size': current_size,
         'projected_size_doc': projected_size_doc,
@@ -1771,7 +1798,7 @@ def _sampling_rows(items):
         i.date.strftime('%d/%m/%Y'), i.pond.name, i.doc,
         i.sample_weight_g, i.sample_count,
         i.abw_last_g, i.abw_g, i.abw_target_g, i.target_size, i.size,
-        i.adg_weekly_target, i.adg_weekly, i.adg_cumulative,
+        i.adg_weekly_target, (i.adg_weekly if i.sampling_interval_days else '-'), i.adg_cumulative,
         i.estimated_sr, i.sr_index_percent,
         i.biomass_kg, i.biomass_index_kg, i.fcr,
         i.population, i.population_index,
@@ -1850,7 +1877,7 @@ def sampling_records(request):
     latest_adg_actual_values = [
         Decimal(str(sample.adg_weekly))
         for sample in latest_samples_by_pond
-        if sample.adg_weekly is not None
+        if int(getattr(sample, 'sampling_interval_days', 0) or 0) > 0
     ]
     avg_adg = (
         sum(latest_adg_actual_values, Decimal('0'))
@@ -1881,10 +1908,12 @@ def sampling_records(request):
         biomass_index = Decimal(str(sample.biomass_index_kg or 0))
         sample.cc_fr = (biomass_fr / pond_area).quantize(Decimal('0.01')) if pond_area > 0 else Decimal('0')
         sample.cc_index = (biomass_index / pond_area).quantize(Decimal('0.01')) if pond_area > 0 else Decimal('0')
+        sample.sr_fr_valid = sample.sr_fr_is_valid
+        sample.sr_index_valid = sample.sr_index_is_valid
 
     return render(request, 'operations/sampling_records.html', {
         'items': page_obj, 'page_obj': page_obj, 'date_from': date_from, 'date_to': date_to, 'ponds': Pond.objects.all(),
-        'avg_abw': avg_abw, 'avg_fcr': avg_fcr, 'avg_adg': avg_adg, 'biomass': biomass
+        'avg_abw': avg_abw, 'avg_fcr': avg_fcr, 'avg_adg': avg_adg, 'avg_adg_count': len(latest_adg_actual_values), 'biomass': biomass
     })
 
 
@@ -2601,7 +2630,7 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     if previous else 0
                 )
                 defaults['adg_weekly'] = (
-                    ((current_abw - previous_abw) / Decimal('7')).quantize(Decimal('0.001'))
+                    ((current_abw - previous_abw) / Decimal(max(int(defaults['sampling_interval_days']), 1))).quantize(Decimal('0.001'))
                     if previous and previous_abw > 0 and current_abw > 0
                     else Decimal('0')
                 )

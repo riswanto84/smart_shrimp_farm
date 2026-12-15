@@ -1,5 +1,6 @@
 from decimal import Decimal, InvalidOperation
 from datetime import timedelta, date as date_class, datetime as datetime_class
+from math import ceil
 
 from django.db import models
 from django.contrib.auth.models import User
@@ -214,7 +215,7 @@ class SamplingRecord(models.Model):
     target_size = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text='Target Size = 1000 / ABW Target')
     size = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text='Size = 1000 / ABW Today')
     adg_weekly_target = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='ADG Weekly Target')
-    adg_weekly = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='ADG Weekly Actual = (ABW Today - ABW Last) / 7')
+    adg_weekly = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='ADG Actual = (ABW Today - ABW Last) / interval hari aktual')
     adg_cumulative = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='ADG Accum = ABW Today / DOC')
     sampling_interval_days = models.PositiveIntegerField(default=0, help_text='Interval hari dari sampling sebelumnya')
 
@@ -241,125 +242,180 @@ class SamplingRecord(models.Model):
     class Meta:
         ordering = ['-date', 'pond__name']
 
+    @property
+    def sr_fr_is_valid(self):
+        """SR FR adalah estimasi berbasis pakan; >100% menandakan input tidak konsisten."""
+        return bool(self.stocking_count) and Decimal(str(self.estimated_sr or 0)) <= Decimal("100")
+
+    @property
+    def sr_index_is_valid(self):
+        """SR Index hanya valid pada rentang 0–100% terhadap jumlah tebar."""
+        return bool(self.stocking_count) and Decimal(str(self.sr_index_percent or 0)) <= Decimal("100")
+
+    @property
+    def sr_fr_warning(self):
+        if not self.stocking_count:
+            return "Jumlah tebar belum tersedia; SR FR tidak dapat divalidasi."
+        if Decimal(str(self.estimated_sr or 0)) > Decimal("100"):
+            return "Estimasi populasi FR melebihi jumlah tebar. Periksa F/D, FR, dan data tebar; angka ini bukan SR aktual."
+        return ""
+
+    @property
+    def sr_index_warning(self):
+        if not self.stocking_count:
+            return "Jumlah tebar belum tersedia; SR Index tidak dapat divalidasi."
+        if Decimal(str(self.sr_index_percent or 0)) > Decimal("100"):
+            return "Populasi Index melebihi jumlah tebar. Periksa input Populasi Index dan data tebar."
+        return ""
+
+    def _build_harvest_estimation(self, raw_abw):
+        """Estimasi tanggal mencapai target size siklus, bukan rekomendasi panen."""
+        cycle = self.cycle if self.cycle_id else None
+        target_size = _d(getattr(cycle, "target_size", None), "30") if cycle else Decimal("30")
+        target_adg = _d(getattr(cycle, "target_adg", None), "0.25") if cycle else Decimal("0.25")
+        target_doc = int(getattr(cycle, "target_doc", 0) or 0) if cycle else 0
+
+        if target_size <= 0 or raw_abw <= 0:
+            return "Belum dapat diproyeksikan: target size atau ABW belum tersedia."
+
+        target_abw = Decimal("1000") / target_size
+        if raw_abw >= target_abw:
+            return (
+                f"Target size {target_size:g} ekor/kg tercapai. "
+                "Evaluasi panen berdasarkan harga, kesehatan udang, dan kondisi pasar."
+            )
+
+        # Gunakan ADG aktual antar-sampling bila tersedia. Pada sampling pertama,
+        # gunakan target ADG siklus sebagai asumsi proyeksi yang dinyatakan jelas.
+        adg = _d(self.adg_weekly)
+        basis = "ADG aktual"
+        if adg <= 0:
+            adg = target_adg
+            basis = "target ADG siklus"
+        if adg <= 0:
+            return "Belum dapat diproyeksikan: ADG aktual dan target ADG belum tersedia."
+
+        days_needed = max(ceil(float((target_abw - raw_abw) / adg)), 0)
+        estimated_date = self.date + timedelta(days=days_needed)
+        estimated_doc = int(self.doc or 0) + days_needed
+        adg_text = f"{adg:.3f}".replace(".", ",")
+        message = (
+            f"Size {target_size:g}/kg diproyeksikan DOC {estimated_doc} "
+            f"({estimated_date.strftime('%d/%m/%Y')}), asumsi {basis} {adg_text} g/hari. "
+            "Proyeksi, bukan rekomendasi panen."
+        )
+        if target_doc and estimated_doc > target_doc:
+            message += f" Lewat target DOC {target_doc}."
+        return message
+
     def save(self, *args, **kwargs):
         self.date = _date_value(self.date)
 
-        # Import laporan sampling lebar berisi angka final yang telah dihitung
-        # dan disahkan pada Excel (ABW, ADG Actual, SR, Biomassa, FCR, Populasi,
-        # dan seterusnya). Saat flag ini aktif, jangan menimpa angka tersebut
-        # dengan kalkulasi otomatis model. Kalkulasi otomatis tetap berlaku
-        # untuk input manual dari aplikasi.
-        if getattr(self, '_preserve_imported_metrics', False):
-            if not self.harvest_estimation:
-                self.harvest_estimation = 'Mengikuti data sampling impor.'
-            super().save(*args, **kwargs)
-            return
-
+        # ABW dan Size dihitung dari berat/jumlah dengan presisi penuh.
         weight = _d(self.sample_weight_g)
-        count = self.sample_count or 0
-        # Gunakan ABW presisi penuh untuk seluruh perhitungan turunan. Nilai
-        # 2 desimal hanya dipakai untuk tampilan/penyimpanan kolom ABW.
-        raw_abw = (weight / Decimal(count)) if count else Decimal('0')
-        self.abw_g = raw_abw.quantize(Decimal('0.01')) if raw_abw else Decimal('0')
-        self.size = (Decimal('1000') / raw_abw).quantize(Decimal('0.01')) if raw_abw else Decimal('0')
+        count = int(self.sample_count or 0)
+        raw_abw = (weight / Decimal(count)) if count > 0 else Decimal("0")
+        self.abw_g = raw_abw.quantize(Decimal("0.01")) if raw_abw else Decimal("0")
+        self.size = (Decimal("1000") / raw_abw).quantize(Decimal("0.01")) if raw_abw else Decimal("0")
 
-        # Riwayat ABW harus terisolasi per siklus. Tanpa filter cycle,
-        # sampling terakhir Siklus 8 dapat terbaca sebagai ABW Last Siklus 9.
-        previous_qs = SamplingRecord.objects.filter(
-            pond=self.pond,
-            date__lt=self.date,
+        # ABW Last wajib berasal dari kolam + siklus yang sama, tanggal lebih
+        # awal, dan DOC lebih rendah. Record pada tanggal sama tidak menjadi
+        # referensi; DOC turun menandakan baseline siklus/reset baru.
+        previous = SamplingRecord.objects.filter(
+            pond_id=self.pond_id,
             cycle_id=self.cycle_id,
-            # DOC harus lebih rendah. Ini mencegah record siklus lama yang
-            # keliru tertaut ke cycle_id aktif dipakai sebagai ABW Last.
+            date__lt=self.date,
             doc__lt=self.doc,
-        )
-        prev = previous_qs.order_by('-date', '-pk').first()
-        if prev:
-            self.abw_last_g = _d(prev.abw_g)
-            self.sampling_interval_days = max((self.date - prev.date).days, 1)
+        ).exclude(pk=self.pk).order_by("-date", "-pk").first()
+        if previous:
+            self.abw_last_g = _d(previous.abw_g)
+            self.sampling_interval_days = max((self.date - previous.date).days, 1)
         else:
-            self.abw_last_g = Decimal('0')
+            self.abw_last_g = Decimal("0")
             self.sampling_interval_days = 0
 
-        days = Decimal(self.sampling_interval_days or 7)
-        if self.abw_last_g and self.adg_weekly_target:
-            self.abw_target_g = (_d(self.abw_last_g) + (_d(self.adg_weekly_target) * days)).quantize(Decimal('0.01'))
-            self.target_size = (Decimal('1000') / _d(self.abw_target_g, '1')).quantize(Decimal('0.01')) if self.abw_target_g else Decimal('0')
+        interval = int(self.sampling_interval_days or 0)
+        if previous and interval > 0 and self.abw_last_g > 0 and self.abw_g > 0:
+            self.adg_weekly = ((_d(self.abw_g) - _d(self.abw_last_g)) / Decimal(interval)).quantize(Decimal("0.001"))
         else:
-            self.abw_target_g = Decimal('0')
-            self.target_size = Decimal('0')
+            self.adg_weekly = Decimal("0")
 
-        # ADG Weekly Actual selalu memakai standar periode 7 hari:
-        # (ABW Today - ABW Last) / 7. Sampling interval tidak digunakan
-        # sebagai pembagi agar hasil konsisten dengan laporan Excel.
-        if self.abw_last_g and self.abw_g:
-            self.adg_weekly = (
-                (_d(self.abw_g) - _d(self.abw_last_g)) / Decimal('7')
-            ).quantize(Decimal('0.001'))
+        if previous and self.adg_weekly_target:
+            self.abw_target_g = (_d(self.abw_last_g) + (_d(self.adg_weekly_target) * Decimal(interval))).quantize(Decimal("0.01"))
+            self.target_size = (Decimal("1000") / _d(self.abw_target_g, "1")).quantize(Decimal("0.01")) if self.abw_target_g else Decimal("0")
         else:
-            self.adg_weekly = Decimal('0')
-        self.adg_cumulative = (_d(self.abw_g) / Decimal(self.doc)).quantize(Decimal('0.001')) if self.doc and self.abw_g else Decimal('0')
+            self.abw_target_g = Decimal("0")
+            self.target_size = Decimal("0")
 
+        self.adg_cumulative = (_d(self.abw_g) / Decimal(int(self.doc))).quantize(Decimal("0.001")) if self.doc and self.abw_g else Decimal("0")
+
+        # Ambil tebar/pakan dari sumber operasional pada siklus yang sama hanya
+        # jika nilai tidak disediakan pada record sampling.
         stocking = Stocking.objects.filter(
-            pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
-        ).order_by('-date', '-pk').first()
+            pond_id=self.pond_id, date__lte=self.date, cycle_id=self.cycle_id
+        ).order_by("-date", "-pk").first()
         if stocking and not self.stocking_count:
             self.stocking_count = stocking.seed_count
 
+        daily_qs = DailyPondRecord.objects.filter(
+            pond_id=self.pond_id, date__lte=self.date, cycle_id=self.cycle_id
+        )
         if not self.cumulative_feed_kg:
-            feed_total = DailyPondRecord.objects.filter(
-                pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
-            ).aggregate(s=models.Sum('daily_feed_kg'))['s'] or Decimal('0')
+            feed_total = daily_qs.aggregate(total=models.Sum("daily_feed_kg"))["total"] or Decimal("0")
             self.cumulative_feed_kg = feed_total
-        latest_feed = DailyPondRecord.objects.filter(
-            pond=self.pond, date__lte=self.date, cycle_id=self.cycle_id
-        ).order_by('-date', '-pk').first()
-        if latest_feed and not self.daily_feed_kg:
-            self.daily_feed_kg = latest_feed.daily_feed_kg or Decimal('0')
+        if not self.daily_feed_kg:
+            latest_feed = daily_qs.order_by("-date", "-pk").first()
+            if latest_feed:
+                self.daily_feed_kg = latest_feed.daily_feed_kg or Decimal("0")
 
-        fd = _d(self.daily_feed_kg)
-        fr = _d(self.fr_percent)
-        self.biomass_kg = (fd / fr * Decimal('100')).quantize(Decimal('0.01')) if fd and fr else Decimal('0')
-        # Populasi FR dihitung memakai size presisi penuh (1000 / raw ABW)
-        # agar konsisten dengan Excel, bukan dari ABW yang sudah dibulatkan.
-        raw_size = (Decimal('1000') / raw_abw) if raw_abw else Decimal('0')
-        self.population = int((_d(self.biomass_kg) * raw_size).quantize(Decimal('1'))) if self.biomass_kg and raw_size else 0
-        if self.stocking_count:
-            self.estimated_sr = (_d(self.population) / Decimal(self.stocking_count) * Decimal('100')).quantize(Decimal('0.01'))
+        # Biomassa FR = F/D ÷ FR% × 100. Ini estimasi berbasis pakan,
+        # bukan hitungan populasi hidup hasil sampling langsung.
+        daily_feed = _d(self.daily_feed_kg)
+        fr_percent = _d(self.fr_percent)
+        if daily_feed > 0 and fr_percent > 0:
+            self.biomass_kg = (daily_feed / fr_percent * Decimal("100")).quantize(Decimal("0.01"))
         else:
-            self.estimated_sr = Decimal('0')
+            self.biomass_kg = Decimal("0")
 
+        raw_size = Decimal("1000") / raw_abw if raw_abw > 0 else Decimal("0")
+        self.population = int((_d(self.biomass_kg) * raw_size).quantize(Decimal("1"))) if self.biomass_kg > 0 and raw_size > 0 else 0
+        self.estimated_sr = (
+            (_d(self.population) / Decimal(int(self.stocking_count)) * Decimal("100")).quantize(Decimal("0.01"))
+            if self.stocking_count else Decimal("0")
+        )
+
+        # Populasi Index merupakan input pembanding terpisah. Jika kosong,
+        # gunakan populasi FR sebagai fallback kompatibilitas data lama.
         if not self.population_index:
             self.population_index = self.population
-        # Biomassa Index = Populasi Index x ABW presisi / 1000.
-        # Bentuk ini ekuivalen dengan Populasi Index / Size, tetapi menghindari
-        # selisih akibat pembulatan Size menjadi 2 desimal.
         self.biomass_index_kg = (
-            (_d(self.population_index) * raw_abw / Decimal('1000')).quantize(Decimal('0.01'))
-            if self.population_index and raw_abw else Decimal('0')
+            (_d(self.population_index) * raw_abw / Decimal("1000")).quantize(Decimal("0.01"))
+            if self.population_index and raw_abw > 0 else Decimal("0")
         )
-        if self.stocking_count:
-            self.sr_index_percent = (_d(self.population_index) / Decimal(self.stocking_count) * Decimal('100')).quantize(Decimal('0.01'))
-        else:
-            self.sr_index_percent = Decimal('0')
+        self.sr_index_percent = (
+            (_d(self.population_index) / Decimal(int(self.stocking_count)) * Decimal("100")).quantize(Decimal("0.01"))
+            if self.stocking_count else Decimal("0")
+        )
 
-        # Sesuai tabel sampling Excel: FCR memakai Biomassa Index.
+        # FCR kanonik mengikuti workbook sampling yang digunakan: Pakan
+        # Kumulatif ÷ Biomassa Index. Jangan mencampur basis Biomassa FR.
         self.fcr = (
-            (_d(self.cumulative_feed_kg) / _d(self.biomass_index_kg, '1')).quantize(Decimal('0.001'))
-            if self.biomass_index_kg and self.cumulative_feed_kg else Decimal('0')
+            (_d(self.cumulative_feed_kg) / _d(self.biomass_index_kg)).quantize(Decimal("0.001"))
+            if self.cumulative_feed_kg and self.biomass_index_kg > 0 else Decimal("0")
         )
 
-        if not self.harvest_estimation:
-            target_size = Decimal('50')
-            current_size = _d(self.size)
-            adg = _d(self.adg_weekly) or _d(self.adg_cumulative) or Decimal('0.15')
-            if current_size and current_size > target_size and adg > 0:
-                target_abw = Decimal('1000') / target_size
-                days_needed = max(int((target_abw - _d(self.abw_g)) / adg), 0)
-                est_date = self.date + timedelta(days=days_needed)
-                self.harvest_estimation = f'Estimasi size 50 sekitar {est_date.strftime("%d/%m/%Y")}'
-            else:
-                self.harvest_estimation = 'Sudah mendekati target panen parsial.'
+        # Estimasi selalu dihitung ulang; teks impor lama seperti "mendekati
+        # panen parsial" tidak dipercaya sebagai keputusan panen.
+        self.harvest_estimation = self._build_harvest_estimation(raw_abw)
+
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "date", "abw_last_g", "abw_g", "abw_target_g", "target_size", "size",
+                "adg_weekly", "adg_cumulative", "sampling_interval_days", "estimated_sr",
+                "sr_index_percent", "biomass_kg", "biomass_index_kg", "fcr", "population",
+                "population_index", "cumulative_feed_kg", "stocking_count", "daily_feed_kg",
+                "harvest_estimation",
+            }
         super().save(*args, **kwargs)
 
     def __str__(self):

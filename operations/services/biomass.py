@@ -126,8 +126,10 @@ def calculate_pond_index_biomass(
     sampling_abw = _d(sampling.abw_g)
     sampling_age = max((as_of - sampling.date).days, 0)
     target_adg = _d(getattr(cycle, "target_adg", None), Decimal("0.25"))
-    adg = _d(sampling.adg_weekly or sampling.adg_cumulative or target_adg)
+    adg = _d(sampling.adg_weekly)
     if not (ZERO < adg <= Decimal("0.60")):
+        # ADG kumulatif (ABW/DOC) bukan laju antar-sampling; gunakan target
+        # ADG siklus sebagai asumsi proyeksi sampai tersedia dua sampling.
         adg = target_adg if ZERO < target_adg <= Decimal("0.60") else Decimal("0.25")
     projected_abw = sampling_abw + adg * Decimal(sampling_age)
 
