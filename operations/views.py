@@ -2474,7 +2474,7 @@ import os
 import tempfile
 from io import BytesIO
 from django.http import HttpResponse
-from django.db import transaction
+from django.db import DataError, transaction
 from accounts.rbac import normalized_roles, is_owner
 from .excel_import import parse_workbook, build_template, MODULE_LABELS
 
@@ -2642,7 +2642,14 @@ def import_excel(request, module):
     rows=request.session.get(session_key,[])
     if request.method=='POST' and request.POST.get('action')=='confirm':
         mode=request.POST.get('duplicate_mode','update')
-        created,updated,skipped=_save_import_rows(request,module,rows,mode)
+        try:
+            created,updated,skipped=_save_import_rows(request,module,rows,mode)
+        except DataError:
+            # Seluruh batch berada dalam transaction.atomic(), sehingga tidak ada
+            # sebagian baris yang tersimpan bila database menolak nilai numerik.
+            messages.error(request, 'Import dibatalkan karena ada nilai numerik yang melebihi kapasitas kolom database. Pastikan migrasi database terbaru sudah dijalankan, lalu ulangi import. Tidak ada baris pada batch ini yang disimpan.')
+            target={'anco':'anco_checks','sampling':'sampling_records','siphon':'siphon_records','parameter':'parameters'}[module]
+            return redirect(f'operations:import_excel', module=module)
         request.session.pop(session_key,None)
         messages.success(request,f'Import selesai: {created} dibuat, {updated} diperbarui, {skipped} dilewati.')
         target={'anco':'anco_checks','sampling':'sampling_records','siphon':'siphon_records','parameter':'parameters'}[module]

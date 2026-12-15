@@ -224,12 +224,12 @@ class SamplingRecord(models.Model):
     biomass_kg = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text='Biomassa FR = F/D / FR x 100')
     biomass_index_kg = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text='Biomassa Index = Populasi Index / Size')
     fcr = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='FCR = Pakan Kumulatif / Biomassa Index')
-    population = models.PositiveIntegerField(default=0, help_text='Populasi FR = Biomassa FR x Size')
-    population_index = models.PositiveIntegerField(default=0, help_text='Populasi Index')
+    population = models.PositiveBigIntegerField(default=0, help_text='Populasi FR = Biomassa FR x Size')
+    population_index = models.PositiveBigIntegerField(default=0, help_text='Populasi Index')
 
     # Kolom Excel: Pakan Kumulatif, Tebar, F/D, FR, Index
     cumulative_feed_kg = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text='Pakan Kumulatif KG')
-    stocking_count = models.PositiveIntegerField(default=0, help_text='Tebar')
+    stocking_count = models.PositiveBigIntegerField(default=0, help_text='Tebar')
     daily_feed_kg = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text='F/D - Pakan harian')
     fr_percent = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text='FR%')
     index_score = models.DecimalField(max_digits=8, decimal_places=3, default=0, help_text='Index')
