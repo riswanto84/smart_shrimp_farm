@@ -1,7 +1,7 @@
 import math
 import re
 from decimal import Decimal, InvalidOperation
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
@@ -2534,19 +2534,12 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     'doc': int(d.get('doc') or 0),
                     'sample_weight_g': _dec_or_none(d.get('sample_weight_g')) or Decimal('0'),
                     'sample_count': int(d.get('sample_count') or 0),
-                    'abw_last_g': _dec_or_none(d.get('abw_last_g')) or Decimal('0'),
+                    'abw_last_g': Decimal('0'),  # selalu ditentukan dari histori siklus aktif
                     'abw_g': _dec_or_none(d.get('abw_g')) or Decimal('0'),
                     'abw_target_g': _dec_or_none(d.get('abw_target_g')) or Decimal('0'),
                     'size': _dec_or_none(d.get('size')) or Decimal('0'),
                     'adg_weekly_target': _dec_or_none(d.get('adg_weekly_target')) or Decimal('0'),
-                    # Import wajib memakai rumus (ABW Today - ABW Last) / 7.
-                    'adg_weekly': (
-                        ((_dec_or_none(d.get('abw_g')) or Decimal('0')) -
-                         (_dec_or_none(d.get('abw_last_g')) or Decimal('0'))) / Decimal('7')
-                    ).quantize(Decimal('0.001')) if (
-                        (_dec_or_none(d.get('abw_g')) or Decimal('0')) and
-                        (_dec_or_none(d.get('abw_last_g')) or Decimal('0'))
-                    ) else Decimal('0'),
+                    'adg_weekly': Decimal('0'),  # dihitung ulang di bawah, tidak percaya nilai Excel
                     'adg_cumulative': _dec_or_none(d.get('adg_cumulative')) or Decimal('0'),
                     'estimated_sr': _dec_or_none(d.get('estimated_sr')) or Decimal('0'),
                     'sr_index_percent': _dec_or_none(d.get('sr_index_percent')) or Decimal('0'),
@@ -2563,19 +2556,51 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     'notes': d.get('notes') or '',
                 }
 
-                # Jangan mengosongkan kolom yang tidak tersedia pada template
-                # ringkas. Kolom turunan akan dihitung ulang oleh model; kolom
-                # tambahan yang tidak dikirim tetap mempertahankan nilai lama.
+                # Jika template ringkas tidak mengirim metrik turunan, biarkan
+                # model menghitungnya. Untuk template lebar, metrik lain tetap
+                # dipertahankan, tetapi ABW Last dan ADG selalu dihitung dari
+                # histori database dalam siklus yang sedang dipilih.
                 if not d.get('preserve_imported_metrics'):
                     keep_when_missing = {
-                        'abw_last_g', 'abw_g', 'abw_target_g', 'size',
-                        'adg_weekly', 'adg_cumulative', 'estimated_sr',
-                        'sr_index_percent', 'biomass_kg', 'biomass_index_kg',
-                        'fcr', 'population'
+                        'abw_g', 'abw_target_g', 'size', 'adg_cumulative',
+                        'estimated_sr', 'sr_index_percent', 'biomass_kg',
+                        'biomass_index_kg', 'fcr', 'population'
                     }
                     for field in keep_when_missing:
                         if field not in provided_fields:
                             defaults.pop(field, None)
+
+                # Cari sampling terdahulu hanya pada siklus + kolam yang sama.
+                # Record pada tanggal yang sama dikecualikan agar proses UPDATE
+                # tidak menjadikan dirinya sendiri sebagai histori sebelumnya.
+                previous = SamplingRecord.objects.filter(
+                    cycle=cycle,
+                    pond_id=d['pond_id'],
+                    date__lt=d['date'],
+                ).order_by('-date', '-pk').first()
+
+                # ABW Today diutamakan dari nilai hasil hitung parser. Jika
+                # template ringkas tidak mengirimkannya, hitung dari berat/jumlah.
+                current_abw = _dec_or_none(defaults.get('abw_g')) or Decimal('0')
+                if current_abw <= 0 and defaults['sample_count'] > 0:
+                    current_abw = (
+                        defaults['sample_weight_g'] / Decimal(defaults['sample_count'])
+                    ).quantize(Decimal('0.01'))
+                    defaults['abw_g'] = current_abw
+
+                previous_abw = Decimal(str(previous.abw_g or 0)) if previous else Decimal('0')
+                defaults['abw_last_g'] = previous_abw
+                defaults['sampling_interval_days'] = (
+                    max((date.fromisoformat(d['date']) - previous.date).days, 1)
+                    if previous and isinstance(d.get('date'), str)
+                    else max((d['date'] - previous.date).days, 1)
+                    if previous else 0
+                )
+                defaults['adg_weekly'] = (
+                    ((current_abw - previous_abw) / Decimal('7')).quantize(Decimal('0.001'))
+                    if previous and previous_abw > 0 and current_abw > 0
+                    else Decimal('0')
+                )
 
                 # Identitas import sampling mencakup siklus. Jangan pernah
                 # mengambil/memindahkan/menghapus record dari siklus lain hanya
@@ -2588,10 +2613,9 @@ def _save_import_rows(request, module, rows, duplicate_mode):
                     skipped += 1
                     continue
                 if obj:
-                    obj.cycle = cycle
                     for k, v in defaults.items():
                         setattr(obj, k, v)
-                    # ADG telah dihitung ulang dari ABW Today dan ABW Last / 7.
+                    obj.cycle = cycle
                     obj._preserve_imported_metrics = bool(d.get('preserve_imported_metrics'))
                     obj.save()
                     updated += 1

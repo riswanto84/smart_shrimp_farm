@@ -1,5 +1,6 @@
 """Regression test untuk pemetaan kolom template import sampling."""
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -87,3 +88,48 @@ class SamplingCycleIsolationTest(TestCase):
         current.refresh_from_db()
         self.assertEqual(current.abw_last_g, 1.50)
         self.assertEqual(current.adg_weekly, 0.043)
+
+
+class SamplingAdgRecalculationCommandTest(TestCase):
+    def setUp(self):
+        from cultivation.models import CultivationCycle
+        from ponds.models import Pond
+        self.pond = Pond.objects.create(code='K-ADG', name='Kolam Uji ADG')
+        self.cycle8 = CultivationCycle.objects.create(
+            name='Siklus 8 ADG', start_date=date(2026, 1, 1), status='completed'
+        )
+        self.cycle9 = CultivationCycle.objects.create(
+            name='Siklus 9 ADG', start_date=date(2026, 12, 1), status='active'
+        )
+
+    def test_recalculation_never_uses_previous_cycle(self):
+        from django.core.management import call_command
+        from operations.models import SamplingRecord
+
+        old = SamplingRecord.objects.create(
+            cycle=self.cycle8, pond=self.pond, date=date(2026, 11, 20),
+            doc=100, sample_weight_g=Decimal('29.89'), sample_count=1,
+        )
+        first = SamplingRecord.objects.create(
+            cycle=self.cycle9, pond=self.pond, date=date(2026, 12, 8),
+            doc=23, sample_weight_g=Decimal('24.00'), sample_count=16,
+        )
+        second = SamplingRecord.objects.create(
+            cycle=self.cycle9, pond=self.pond, date=date(2026, 12, 15),
+            doc=30, sample_weight_g=Decimal('28.80'), sample_count=16,
+        )
+        # Simulasikan nilai lama yang salah akibat import versi sebelumnya.
+        SamplingRecord.objects.filter(pk=second.pk).update(
+            abw_last_g=Decimal('29.89'), adg_weekly=Decimal('-4.011')
+        )
+
+        call_command('recalculate_sampling_adg', cycle_id=self.cycle9.pk)
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        old.refresh_from_db()
+        self.assertEqual(first.abw_last_g, Decimal('0'))
+        self.assertEqual(first.adg_weekly, Decimal('0'))
+        self.assertEqual(second.abw_last_g, Decimal('1.50'))
+        self.assertEqual(second.adg_weekly, Decimal('0.043'))
+        self.assertEqual(old.abw_g, Decimal('29.89'))
