@@ -374,53 +374,149 @@ def _find_sheet_date(ws):
 
 
 def parse_parameter(path):
-    wb=load_workbook(path,data_only=True)
-    rows=[]
+    """Baca parameter harian dari template aplikasi dan format lapangan.
+
+    Mendukung header satu baris (DO Pagi/DO Malam) dan header bertingkat
+    (DO dengan subkolom P/M). Nilai DO tidak boleh dibuang diam-diam.
+    """
+    wb = load_workbook(path, data_only=True)
+    rows = []
+
     for ws in wb.worksheets:
-        sheet_date=_find_sheet_date(ws)
-        header=None; colmap={}
-        for r in range(1,min(ws.max_row,40)+1):
-            vals=[_key(ws.cell(r,c).value) for c in range(1,ws.max_column+1)]
-            if 'doc' in vals and any(v in vals for v in ('no','kolam')) and any('ph'==v or v.startswith('ph') for v in vals):
-                header=r
-                for i,v in enumerate(vals,1):
-                    if v: colmap[v]=i
+        sheet_date = _find_sheet_date(ws)
+        header = None
+        colmap = {}
+
+        # Temukan baris header utama.
+        for r in range(1, min(ws.max_row, 40) + 1):
+            vals = [_key(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
+            if 'doc' in vals and 'kolam' in vals and any(
+                v == 'ph' or v.startswith('ph') for v in vals
+            ):
+                header = r
+                for i, value in enumerate(vals, 1):
+                    if value:
+                        colmap[value] = i
                 break
-        if not header: continue
+
+        if not header:
+            continue
+
+        data_start = header + 1
+
+        # Header bertingkat: misalnya kolom DO digabung di baris utama,
+        # lalu subheader P dan M berada tepat di bawahnya.
+        subheader_row = header + 1
+        for c in range(1, ws.max_column + 1):
+            parent = _key(ws.cell(header, c).value)
+            child = _key(ws.cell(subheader_row, c).value)
+            if parent in ('do', 'dissolvedoxygen') and child:
+                if child in ('p', 'pagi', 'morning'):
+                    colmap['dopagi'] = c
+                    colmap['dop'] = c
+                elif child in ('m', 'malam', 'night'):
+                    colmap['domalam'] = c
+                    colmap['dom'] = c
+                data_start = max(data_start, header + 2)
+
+        # Beberapa workbook memakai sel header DO yang digabung melintasi
+        # dua kolom; nilai DO berada di subheader P dan M.
+        for merged in ws.merged_cells.ranges:
+            if merged.min_row == header and merged.max_row == header:
+                parent = _key(ws.cell(header, merged.min_col).value)
+                if parent in ('do', 'dissolvedoxygen'):
+                    for c in range(merged.min_col, merged.max_col + 1):
+                        child = _key(ws.cell(subheader_row, c).value)
+                        if child in ('p', 'pagi', 'morning'):
+                            colmap['dopagi'] = colmap['dop'] = c
+                        elif child in ('m', 'malam', 'night'):
+                            colmap['domalam'] = colmap['dom'] = c
+                    data_start = max(data_start, header + 2)
+
         def col(*names):
+            # Exact alias match lebih diutamakan agar "do" tidak tertukar
+            # dengan "doc" dan header lain yang kebetulan mengandung teks sama.
             for name in names:
-                for k,v in colmap.items():
-                    if name==k or name in k: return v
+                key = _key(name)
+                if key in colmap:
+                    return colmap[key]
+            # Header template aplikasi menambahkan keterangan P/S pada satu
+            # kolom gabungan, misalnya "Tinggi Air P/S" atau "pH P/S".
+            # Prefix matching hanya untuk nama field spesifik, bukan "do".
+            for name in names:
+                key = _key(name)
+                if len(key) >= 4:
+                    for header_key, column_index in colmap.items():
+                        if header_key.startswith(key):
+                            return column_index
             return None
-        for r in range(header+1,ws.max_row+1):
-            pond_raw=ws.cell(r,col('kolam','no') or 1).value
-            pond=find_pond(pond_raw)
-            if not pond_raw or not pond: 
-                if not pond_raw: continue
-            doc=_integer(ws.cell(r,col('doc') or 2).value,-1)
-            dt=_date(ws.cell(r,col('tanggal') or 0).value) if col('tanggal') else sheet_date
-            wl_m,wl_e=_pair(ws.cell(r,col('tinggiair') or 3).value)
-            ph_m,ph_e=_pair(ws.cell(r,col('ph') or 4).value)
-            color_m,color_e=(_text(ws.cell(r,col('warnaair') or 6).value), '')
-            if '/' in color_m:
-                parts=[x.strip() for x in color_m.split('/',1)]; color_m,color_e=parts[0],parts[1]
-            tr_m,tr_e=_pair(ws.cell(r,col('kecerahan') or 7).value)
-            errors=[]
-            if not pond: errors.append(f'Kolam {pond_raw!s} tidak ditemukan')
-            if not dt: errors.append('Tanggal tidak ditemukan/tidak valid')
-            if doc<0: errors.append('DOC tidak valid')
-            data={'pond_id':pond.id if pond else None,'pond':pond.name if pond else _text(pond_raw),
-                  'date':dt.isoformat() if dt else '','doc':max(doc,0),
-                  'water_level_morning_cm':str(wl_m) if wl_m is not None else '',
-                  'water_level_evening_cm':str(wl_e) if wl_e is not None else '',
-                  'ph_morning':str(ph_m) if ph_m is not None else '',
-                  'ph_evening':str(ph_e) if ph_e is not None else '',
-                  'salinity':str(_decimal(ws.cell(r,col('salinitas') or 5).value,'')),
-                  'water_color_morning':color_m,'water_color_evening':color_e,
-                  'transparency_morning':str(tr_m) if tr_m is not None else '',
-                  'transparency_evening':str(tr_e) if tr_e is not None else '',
-                  'temperature':'','do_morning':'','do_night':'','alkalinity':'','notes':''}
-            rows.append(_result(f'{ws.title}!{r}',data,'; '.join(errors)))
+
+        def cell_value(row, column, default=None):
+            return ws.cell(row, column).value if column else default
+
+        do_morning_col = col('do pagi', 'dopagi', 'do morning', 'domorning',
+                             'do p', 'dop', 'do1')
+        do_night_col = col('do malam', 'domalam', 'do night', 'donight',
+                           'do m', 'dom', 'do2')
+        temperature_col = col('suhu', 'temperature')
+
+        for r in range(data_start, ws.max_row + 1):
+            pond_raw = cell_value(r, col('kolam', 'no') or 1)
+            pond = find_pond(pond_raw)
+            if not pond_raw:
+                continue
+
+            doc = _integer(cell_value(r, col('doc') or 2), -1)
+            dt = _date(cell_value(r, col('tanggal'))) if col('tanggal') else sheet_date
+            wl_m, wl_e = _pair(cell_value(r, col('tinggi air p/s', 'tinggi air', 'tinggiair') or 3))
+            ph_m, ph_e = _pair(cell_value(r, col('ph p/s', 'ph') or 4))
+            color_raw = _text(cell_value(r, col('warna air p/s', 'warna air', 'warnaair') or 6))
+            color_m, color_e = color_raw, ''
+            if '/' in color_raw:
+                parts = [x.strip() for x in color_raw.split('/', 1)]
+                color_m, color_e = parts[0], parts[1]
+            tr_m, tr_e = _pair(cell_value(r, col('kecerahan p/s', 'kecerahan') or 7))
+
+            do_morning_raw = cell_value(r, do_morning_col)
+            do_night_raw = cell_value(r, do_night_col)
+            do_morning = _decimal(do_morning_raw, '')
+            do_night = _decimal(do_night_raw, '')
+            temperature = _decimal(cell_value(r, temperature_col), '')
+
+            errors = []
+            if not pond:
+                errors.append(f'Kolam {pond_raw!s} tidak ditemukan')
+            if not dt:
+                errors.append('Tanggal tidak ditemukan/tidak valid')
+            if doc < 0:
+                errors.append('DOC tidak valid')
+            if do_morning_raw not in (None, '') and do_morning == '':
+                errors.append('DO Pagi harus berupa angka')
+            if do_night_raw not in (None, '') and do_night == '':
+                errors.append('DO Malam harus berupa angka')
+
+            data = {
+                'pond_id': pond.id if pond else None,
+                'pond': pond.name if pond else _text(pond_raw),
+                'date': dt.isoformat() if dt else '',
+                'doc': max(doc, 0),
+                'water_level_morning_cm': str(wl_m) if wl_m is not None else '',
+                'water_level_evening_cm': str(wl_e) if wl_e is not None else '',
+                'ph_morning': str(ph_m) if ph_m is not None else '',
+                'ph_evening': str(ph_e) if ph_e is not None else '',
+                'salinity': str(_decimal(cell_value(r, col('salinitas') or 5), '')),
+                'water_color_morning': color_m,
+                'water_color_evening': color_e,
+                'transparency_morning': str(tr_m) if tr_m is not None else '',
+                'transparency_evening': str(tr_e) if tr_e is not None else '',
+                'temperature': str(temperature) if temperature != '' else '',
+                'do_morning': str(do_morning) if do_morning != '' else '',
+                'do_night': str(do_night) if do_night != '' else '',
+                'alkalinity': str(_decimal(cell_value(r, col('alkalinitas', 'alkalinity')), '')),
+                'notes': _text(cell_value(r, col('catatan', 'notes'))),
+            }
+            rows.append(_result(f'{ws.title}!{r}', data, '; '.join(errors)))
+
     return rows
 
 
