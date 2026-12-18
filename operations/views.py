@@ -1100,26 +1100,26 @@ def production_dashboard(request):
         }
     biomass_history = [history_by_doc[doc] for doc in sorted(history_by_doc)]
 
-    # ADG untuk proyeksi dihitung dari selisih ABW dibagi interval hari aktual.
-    # Sampling pertama tidak mempunyai ADG aktual; proyeksi memakai target ADG
-    # siklus sebagai asumsi, bukan ADG kumulatif ABW/DOC.
+    # Proyeksi pertumbuhan hanya memakai sampling pada siklus yang sedang dipilih
+    # (sampling_qs sudah difilter oleh cycle_qs). ABW selalu dihitung ulang dari
+    # berat/jumlah agar konsisten dengan angka sampling yang menjadi sumber utama.
+    def sample_current_abw(sample):
+        count = int(getattr(sample, 'sample_count', 0) or 0)
+        weight = _float(getattr(sample, 'sample_weight_g', 0))
+        if count > 0 and weight > 0:
+            return weight / count
+        return _float(getattr(sample, 'abw_g', 0))
+
     def safe_actual_adg(sample):
-        current_abw = (
-            _float(sample.sample_weight_g) / int(sample.sample_count)
-            if int(sample.sample_count or 0) > 0 and _float(sample.sample_weight_g) > 0
-            else _float(sample.abw_g)
-        )
+        current_abw = sample_current_abw(sample)
         last_abw = _float(sample.abw_last_g)
         interval = int(getattr(sample, 'sampling_interval_days', 0) or 0)
         if current_abw <= 0 or last_abw <= 0 or interval <= 0:
-            return 0
+            return 0.0
         calculated = (current_abw - last_abw) / float(interval)
-        # Batasi hanya untuk proyeksi; angka aktual pada record tetap disimpan
-        # apa adanya agar penurunan ABW tidak disamarkan.
-        return calculated if 0 < calculated <= 0.50 else 0
+        # Hanya ADG positif dan masuk akal yang dipakai untuk proyeksi.
+        return calculated if 0 < calculated <= 0.50 else 0.0
 
-    # KPI ADG menampilkan rata-rata aktual, termasuk nilai negatif bila
-    # terukur. Fungsi safe_actual_adg terpisah hanya dipakai untuk proyeksi.
     avg_adg_values = [
         _float(x.adg_weekly) for x in latest_samples
         if int(getattr(x, 'sampling_interval_days', 0) or 0) > 0
@@ -1138,28 +1138,27 @@ def production_dashboard(request):
         sum(avg_sr_fcr_values) / len(avg_sr_fcr_values)
         if avg_sr_fcr_values else 0
     )
-    # Alias lama diarahkan ke SR Index agar komponen lama tetap kompatibel.
     avg_sr = avg_sr_index
     current_population = sum(int(x.population_index or 0) for x in latest_samples)
-    # Size adalah jumlah ekor per kilogram. Gunakan ABW rata-rata sampling
-    # terakhir per kolam agar konsisten dengan KPI ABW pada dashboard.
+    current_abw_values = [sample_current_abw(x) for x in latest_samples]
+    positive_abw_values = [value for value in current_abw_values if value > 0]
+    avg_abw = (
+        sum(positive_abw_values) / len(positive_abw_values)
+        if positive_abw_values else 0
+    )
     current_size = (1000.0 / avg_abw) if avg_abw > 0 else 0
 
-    # Target produksi berasal dari Master Siklus Budidaya, bukan hardcode.
+    # Target produksi berasal dari Master Siklus Budidaya.
     target_harvest_ton = _float(getattr(selected_cycle, 'target_biomass_ton', 25)) or 25.0
     target_doc = int(getattr(selected_cycle, 'target_doc', 120) or 120)
     target_size = _float(getattr(selected_cycle, 'target_size', 30)) or 30.0
     target_sr = _float(getattr(selected_cycle, 'target_sr_percent', 85)) or 85.0
     target_fcr = _float(getattr(selected_cycle, 'target_fcr', 1.20)) or 1.20
     target_adg = _float(getattr(selected_cycle, 'target_adg', 0.25)) or 0.25
-    # Target populasi hidup tidak lagi diinput manual. Nilainya dihitung
-    # otomatis dari total tebar pada sampling terakhir × target SR siklus.
     total_stocking = sum(int(getattr(x, 'stocking_count', 0) or 0) for x in latest_samples)
     target_population = round(total_stocking * target_sr / 100.0) if total_stocking > 0 else 0
     biomass_progress = min((estimated_biomass / 1000.0) / target_harvest_ton * 100.0, 100.0) if target_harvest_ton else 0
 
-    # Proyeksi biomassa hingga target DOC menggunakan ADG aktual dan populasi FR
-    # terbaru per kolam. Garis prediksi sengaja dipisahkan dari data aktual.
     latest_doc = max((int(x.doc or 0) for x in latest_samples), default=0)
     projection_docs = []
     if latest_samples and latest_doc:
@@ -1173,35 +1172,27 @@ def production_dashboard(request):
     biomass_projection = []
     target_abw_limit = (1000.0 / target_size) if target_size > 0 else 40.0
     target_abw_grams = target_abw_limit
-    valid_adgs = [safe_actual_adg(x) for x in latest_samples]
-    valid_adgs = sorted(x for x in valid_adgs if x > 0)
-    fallback_adg = (
-        valid_adgs[len(valid_adgs) // 2]
-        if valid_adgs else min(max(target_adg, 0.0), 0.50)
-    )
+    actual_adgs = [safe_actual_adg(x) for x in latest_samples]
+    valid_adgs = sorted(value for value in actual_adgs if value > 0)
+    fallback_adg = min(max(target_adg, 0.0), 0.50)
+    # Bila belum ada dua sampling pada siklus ini, proyeksi menggunakan target
+    # ADG sebagai ASUMSI, bukan menganggapnya sebagai ADG aktual.
+    projection_uses_target_assumption = not bool(valid_adgs)
 
     for projection_doc in projection_docs:
         total_kg = 0.0
-        for sample in latest_samples:
-            current_abw = (
-                _float(sample.sample_weight_g) / int(sample.sample_count)
-                if int(sample.sample_count or 0) > 0 and _float(sample.sample_weight_g) > 0
-                else _float(sample.abw_g)
-            )
-            adg = safe_actual_adg(sample) or fallback_adg
+        for sample, actual_adg in zip(latest_samples, actual_adgs):
+            current_abw = sample_current_abw(sample)
+            adg = actual_adg if actual_adg > 0 else fallback_adg
             population = int(sample.population_index or 0)
             remaining = max(projection_doc - int(sample.doc or 0), 0)
-            if current_abw > 0 and population > 0:
+            if current_abw > 0 and population > 0 and adg > 0:
                 projected_abw = current_abw + adg * remaining
-                # Target size pada siklus menjadi batas panen. Ini mencegah
-                # proyeksi terus tumbuh sampai 80 ton akibat ADG lama yang salah.
                 projected_abw = min(projected_abw, target_abw_limit)
                 total_kg += population * projected_abw / 1000.0
         biomass_projection.append({
             'label': f'DOC {projection_doc}',
             'doc': projection_doc,
-            # Nilai disimpan sekali dan dipakai bersama oleh card, grafik,
-            # tooltip, serta prediksi size (single source of truth).
             'biomass_ton': round(total_kg / 1000.0, 2),
         })
 
@@ -1209,9 +1200,6 @@ def production_dashboard(request):
         biomass_projection[-1]['biomass_ton'] if biomass_projection else 0
     )
 
-    # Size proyeksi pada target DOC dihitung dari total biomassa proyeksi
-    # dibagi populasi hidup terbaru. Rumus: ABW = biomassa(kg)*1000/populasi,
-    # lalu Size = 1000/ABW.
     projected_size_doc = 0
     projected_abw_doc = 0
     if biomass_projection and current_population > 0:
@@ -1219,61 +1207,94 @@ def production_dashboard(request):
         projected_abw_doc = projected_total_kg * 1000.0 / current_population
         projected_size_doc = 1000.0 / projected_abw_doc if projected_abw_doc > 0 else 0
 
-    # Estimasi tanggal target size menggunakan kondisi agregat kolam yang masih
-    # aktif. Implementasi lama memakai tanggal TERLAMBAT dari setiap kolam; satu
-    # kolam dengan ADG sangat rendah dapat menarik tanggal sampai berbulan-bulan
-    # dan menghasilkan estimasi tidak representatif (misalnya April 2027).
-    #
-    # Metode baru:
-    # 1. keluarkan kolam yang sudah panen total;
-    # 2. proyeksikan ABW masing-masing sampel hingga hari ini;
-    # 3. hitung ABW rata-rata tertimbang populasi Index;
-    # 4. gunakan median ADG valid sebagai laju pertumbuhan yang tahan pencilan.
+    # Estimasi size dihitung dari ABW TERKINI per kolam dan ADG Siklus terpilih.
+    # Jika belum ada ADG aktual, gunakan target ADG dan nyatakan sebagai asumsi.
     active_projection_samples = [
         sample for sample in latest_samples
         if not harvest_map.get(sample.pond_id, {}).get('is_completed', False)
     ] or latest_samples
-    target_abw = 1000.0 / target_size if target_size > 0 else 0
     weighted_abw_sum = 0.0
+    weighted_adg_sum = 0.0
     population_weight_sum = 0.0
-    size_adgs = []
+    active_adg_count = 0
+    active_sample_count = 0
+    current_doc_today_values = []
+    latest_sample_anchor = max(
+        (sample for sample in active_projection_samples if sample.date),
+        key=lambda sample: sample.date,
+        default=None,
+    )
+
     for sample in active_projection_samples:
-        abw = _float(sample.abw_g)
-        adg = safe_actual_adg(sample)
+        abw = sample_current_abw(sample)
         if abw <= 0:
             continue
+        active_sample_count += 1
+        actual_adg = safe_actual_adg(sample)
+        adg = actual_adg if actual_adg > 0 else fallback_adg
         elapsed_days = max((today - sample.date).days, 0) if sample.date else 0
         projected_today_abw = abw + (adg * elapsed_days if adg > 0 else 0)
         population_weight = _float(sample.population_index or 0)
         if population_weight <= 0:
+            population_weight = _float(sample.stocking_count or 0)
+        if population_weight <= 0:
             population_weight = 1.0
         weighted_abw_sum += projected_today_abw * population_weight
+        weighted_adg_sum += adg * population_weight
         population_weight_sum += population_weight
-        if adg > 0:
-            size_adgs.append(adg)
+        if actual_adg > 0:
+            active_adg_count += 1
+        if sample.date:
+            current_doc_today_values.append(
+                int(sample.doc or 0) + max((today - sample.date).days, 0)
+            )
 
     current_projection_abw = (
         weighted_abw_sum / population_weight_sum if population_weight_sum > 0 else avg_abw
     )
-    size_adgs.sort()
     projection_adg = (
-        size_adgs[len(size_adgs) // 2] if size_adgs else fallback_adg
+        weighted_adg_sum / population_weight_sum if population_weight_sum > 0 else 0.0
     )
     estimated_size30_date = None
     estimated_size30_days = None
-    if target_abw > 0 and current_projection_abw > 0:
-        if current_projection_abw >= target_abw:
+    estimated_size30_doc = None
+    estimated_size30_adg = round(projection_adg, 3) if projection_adg > 0 else 0
+    estimated_size30_basis = (
+        'ADG aktual Siklus terpilih'
+        if active_sample_count and active_adg_count == active_sample_count
+        else 'campuran ADG aktual dan asumsi target'
+        if active_adg_count
+        else 'asumsi target ADG; ADG aktual Siklus ini belum tersedia'
+    )
+
+    if target_abw_limit > 0 and current_projection_abw > 0:
+        if current_projection_abw >= target_abw_limit:
             estimated_size30_days = 0
             estimated_size30_date = today
         elif projection_adg > 0:
-            estimated_size30_days = math.ceil((target_abw - current_projection_abw) / projection_adg)
+            estimated_size30_days = math.ceil(
+                (target_abw_limit - current_projection_abw) / projection_adg
+            )
             estimated_size30_date = today + timedelta(days=max(estimated_size30_days, 0))
 
+    # Perkiraan DOC target ditambatkan ke sampling aktual terbaru, bukan hanya
+    # start_date siklus yang mungkin tidak sinkron dengan DOC yang diinput.
+    current_doc_today = max(current_doc_today_values, default=latest_doc)
+    if estimated_size30_days is not None:
+        estimated_size30_doc = current_doc_today + estimated_size30_days
+
     target_doc_date = None
-    if selected_cycle and getattr(selected_cycle, 'start_date', None):
+    if current_doc_today_values:
+        # Gunakan DOC tertinggi yang telah berjalan sampai hari ini pada kolam aktif.
+        target_doc_date = today + timedelta(days=max(target_doc - current_doc_today, 0))
+    elif selected_cycle and getattr(selected_cycle, 'start_date', None):
         target_doc_date = selected_cycle.start_date + timedelta(days=max(target_doc - 1, 0))
+
+    days_until_target_doc = max((target_doc_date - today).days, 0) if target_doc_date else None
     size_target_after_target_doc = bool(
-        estimated_size30_date and target_doc_date and estimated_size30_date > target_doc_date
+        estimated_size30_days is not None
+        and days_until_target_doc is not None
+        and estimated_size30_days > days_until_target_doc
     )
 
     # ---------------------------------------------------------------
@@ -1383,6 +1404,10 @@ def production_dashboard(request):
         'projected_abw_doc': projected_abw_doc,
         'estimated_size30_date': estimated_size30_date,
         'estimated_size30_days': estimated_size30_days,
+        'estimated_size30_doc': estimated_size30_doc,
+        'estimated_size30_adg': estimated_size30_adg,
+        'estimated_size30_basis': estimated_size30_basis,
+        'projection_uses_target_assumption': projection_uses_target_assumption,
         'size_target_after_target_doc': size_target_after_target_doc,
         'target_doc_date': target_doc_date,
         'total_real_harvest_kg': total_real_harvest_kg,
